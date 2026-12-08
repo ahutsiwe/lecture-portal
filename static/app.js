@@ -1,0 +1,1297 @@
+(() => {
+'use strict';
+
+const $app = document.getElementById('app');
+const $toast = document.getElementById('toast');
+const $net = document.getElementById('netbar');
+let me = null;
+let cfg = { title: 'Библиотека лекций', org: '', max_upload_mb: 200, allowed_extensions: [], book_extensions: ['.pdf'], max_files: 10, sync_interval: 30 };
+let navToken = 0;
+const filters = { q: '', subject: '', bq: '', bcat: '' };
+
+// Приложение для Android открывает эту же страницу и добавляет в User-Agent «LecturePortalApp/<номер версии>»
+const appMatch = /LecturePortalApp\/(\d+)/.exec(navigator.userAgent);
+const inApp = !!appMatch;
+const appVersion = appMatch ? Number(appMatch[1]) : 0;
+let appCfg = { android: { available: false } };
+let installPrompt = null;   // отложенное «Установить» от Chrome на Android
+let listReload = null;      // обновляет открытый список лекций на месте (без сброса поиска)
+let syncToken = null;       // отпечаток списка, который сейчас на экране
+let offlineScreen = false;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+
+// ------------------------------------------------------------------ утилиты
+const ICONS = {
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+  play: '<path d="M7 4l13 8-13 8z"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
+  check: '<path d="M5 12l5 5L20 7"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
+  logout: '<path d="M9 4H5v16h4M16 8l4 4-4 4M20 12H9"/>',
+  eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M17 5a3.5 3.5 0 0 1 0 7M22 20c0-2.5-1.5-4.2-4-5"/>',
+  school: '<path d="M3 21h18M5 21V8l7-4 7 4v13M9 21v-6h6v6M9 11h.01M15 11h.01"/>',
+  cap: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+};
+
+function icon(name) {
+  const s = document.createElement('span');
+  s.className = 'ico';
+  s.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
+  return s;
+}
+
+const PROPS = new Set(['value', 'checked', 'selected']);
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (PROPS.has(k)) el[k] = v;
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+// replaceChildren сам не раскрывает массивы и не пропускает null — делаем это тут
+function fill(el, ...children) {
+  el.replaceChildren(...children.flat(Infinity)
+    .filter(c => c !== null && c !== undefined && c !== false)
+    .map(c => (c.nodeType ? c : document.createTextNode(String(c)))));
+}
+
+let toastTimer = 0;
+function toast(msg, isErr) {
+  $toast.textContent = msg;
+  $toast.className = 'show' + (isErr ? ' err' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $toast.className = ''; }, 3200);
+}
+
+class ApiError extends Error {
+  constructor(status, message, code) { super(message); this.status = status; this.code = code; }
+}
+
+async function api(method, url, body) {
+  const opts = { method, credentials: 'same-origin', headers: { 'X-Requested-With': 'portal' } };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  let res;
+  try { res = await fetch(url, opts); } catch (e) { throw new ApiError(0, 'Нет связи с сервером. Проверьте интернет.'); }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* пустой ответ */ }
+  if (!res.ok) throw new ApiError(res.status, (data && data.error) || ('Ошибка ' + res.status), data && data.code);
+  return data;
+}
+
+function handleErr(e) {
+  if (e && e.status === 401) { me = null; render(); return; }
+  if (e && e.code === 'password_change_required' && me) { me.must_change = true; render(); return; }
+  toast((e && e.message) || 'Что-то пошло не так', true);
+}
+
+function fmtDate(ts) {
+  return new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+function fmtSize(n) {
+  if (n < 1024) return n + ' Б';
+  if (n < 1048576) return Math.round(n / 1024) + ' КБ';
+  return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' МБ';
+}
+function plural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return one;
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
+  return many;
+}
+function fmtCode(c) { return c.slice(0, 3) + ' ' + c.slice(3); }
+
+function watched() {
+  try { return new Set(JSON.parse(localStorage.getItem('watched') || '[]')); } catch (e) { return new Set(); }
+}
+function setWatched(id, on) {
+  const s = watched();
+  if (on) s.add(id); else s.delete(id);
+  try { localStorage.setItem('watched', JSON.stringify([...s])); } catch (e) { /* приватный режим */ }
+}
+
+function roleName(r) { return r === 'admin' ? 'Администратор' : r === 'teacher' ? 'Преподаватель' : 'Студент'; }
+const isStaff = () => me && (me.role === 'teacher' || me.role === 'admin');
+
+// ------------------------------------------------------------------ вход
+function codeInputs(onComplete) {
+  const boxes = Array.from({ length: 6 }, (_, i) => h('input', {
+    class: 'digit', type: 'text', inputmode: 'numeric', pattern: '[0-9]*', maxlength: '1',
+    autocomplete: i === 0 ? 'one-time-code' : 'off', 'aria-label': 'Цифра ' + (i + 1),
+  }));
+  const value = () => boxes.map(b => b.value).join('');
+  boxes.forEach((b, i) => {
+    b.addEventListener('input', () => {
+      b.value = b.value.replace(/\D/g, '').slice(-1);
+      if (b.value && i < 5) boxes[i + 1].focus();
+      if (value().length === 6) onComplete(value());
+    });
+    b.addEventListener('keydown', e => {
+      if (e.key === 'Backspace' && !b.value && i > 0) { boxes[i - 1].value = ''; boxes[i - 1].focus(); e.preventDefault(); }
+    });
+    b.addEventListener('paste', e => {
+      const t = ((e.clipboardData && e.clipboardData.getData('text')) || '').replace(/\D/g, '').slice(0, 6);
+      if (!t) return;
+      e.preventDefault();
+      [...t].forEach((c, k) => { boxes[k].value = c; });
+      boxes[Math.min(t.length, 5)].focus();
+      if (t.length === 6) onComplete(t);
+    });
+  });
+  return {
+    row: h('div', { class: 'code-row' }, boxes),
+    value,
+    clear() { boxes.forEach(b => { b.value = ''; }); boxes[0].focus(); },
+  };
+}
+
+function installHint() {
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent);
+  let dismissed = false;
+  try { dismissed = localStorage.getItem('installHint') === '1'; } catch (e) { /* ignore */ }
+  if (!ios || navigator.standalone || dismissed) return null;
+  const box = h('div', { class: 'card install' },
+    icon('phone'),
+    h('div', null,
+      h('b', null, 'Установите на iPhone'),
+      'Нажмите «Поделиться» → «На экран „Домой“» — портал откроется как приложение.'),
+    h('button', { class: 'btn btn-ghost btn-icon', 'aria-label': 'Закрыть', onclick: () => {
+      try { localStorage.setItem('installHint', '1'); } catch (e) { /* ignore */ }
+      box.remove();
+    } }, icon('x')));
+  return box;
+}
+
+// Приложение открыто внутри Android-оболочки, а на сервере лежит версия новее
+function updateNotice() {
+  const a = appCfg.android;
+  if (!inApp || !a.available || !(a.version_code > appVersion)) return null;
+  return h('div', { class: 'card install' },
+    icon('download'),
+    h('div', null,
+      h('b', null, 'Доступна новая версия приложения'),
+      'Скачайте файл и установите поверх текущей версии — вход сохранится.',
+      h('div', { class: 'install-actions' },
+        h('a', { class: 'btn btn-sm btn-primary', href: a.url }, icon('download'), 'Скачать' + (a.version_name ? ' ' + a.version_name : '')))));
+}
+
+// Обычный браузер на Android: предложить установить страницу как приложение или скачать APK
+function appPromo() {
+  const a = appCfg.android;
+  const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+  if (inApp || standalone || !/Android/i.test(navigator.userAgent)) return null;
+  let dismissed = false;
+  try { dismissed = localStorage.getItem('appPromo') === '1'; } catch (e) { /* ignore */ }
+  if (dismissed || (!installPrompt && !a.available)) return null;
+  const box = h('div', { class: 'card install' },
+    icon('phone'),
+    h('div', null,
+      h('b', null, 'Приложение для Android'),
+      'Откроется с экрана телефона, как обычное приложение.',
+      h('div', { class: 'install-actions' },
+        installPrompt ? h('button', { class: 'btn btn-sm btn-primary', onclick: async () => {
+          const p = installPrompt;
+          installPrompt = null;
+          try { p.prompt(); await p.userChoice; } catch (e) { /* закрыли окно */ }
+          box.remove();
+        } }, 'Установить') : null,
+        a.available ? h('a', { class: 'btn btn-sm' + (installPrompt ? '' : ' btn-primary'), href: a.url }, icon('download'), 'Скачать APK') : null)),
+    h('button', { class: 'btn btn-ghost btn-icon', 'aria-label': 'Закрыть', onclick: () => {
+      try { localStorage.setItem('appPromo', '1'); } catch (e) { /* ignore */ }
+      box.remove();
+    } }, icon('x')));
+  return box;
+}
+
+function showOffline() {
+  offlineScreen = true;
+  listReload = null;
+  document.title = cfg.title;
+  $app.replaceChildren(h('div', { class: 'login-wrap' },
+    h('div', { class: 'card login-card' },
+      h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      h('h1', { class: 'h1' }, cfg.title),
+      h('p', { class: 'sub' }, 'Нет подключения к интернету. Лекции откроются, как только связь появится.'),
+      h('button', { class: 'btn btn-primary btn-block', onclick: () => location.reload() }, icon('refresh'), 'Повторить'))));
+}
+
+function showLogin(message) {
+  let mode = 'student';
+  listReload = null;
+  const card = h('div', { class: 'card login-card' });
+  const hint = installHint();
+  $app.replaceChildren(h('div', { class: 'login-wrap' }, card, hint, appPromo(), updateNotice()));
+  document.title = cfg.title;
+
+  function paint(msg) {
+    const err = h('div', { class: 'error', role: 'alert', hidden: !msg }, msg || '');
+    const showErr = t => { err.textContent = t; err.hidden = false; };
+    const seg = h('div', { class: 'seg', role: 'tablist' },
+      h('button', { class: mode === 'student' ? 'active' : '', role: 'tab', onclick: () => { mode = 'student'; paint(); } }, icon('cap'), 'Студент'),
+      h('button', { class: mode !== 'student' ? 'active' : '', role: 'tab', onclick: () => { mode = 'teacher'; paint(); } }, icon('school'), 'Преподаватель'));
+    const head = [
+      h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      h('h1', { class: 'h1' }, cfg.title),
+      h('p', { class: 'sub' }, cfg.org || 'Лекции в любое время'),
+      seg,
+    ];
+    if (mode === 'student') {
+      let busy = false;
+      const ui = codeInputs(async code => {
+        if (busy) return;
+        busy = true;
+        try {
+          me = await api('POST', '/api/login/student', { code });
+          afterLogin();
+        } catch (e) { showErr(e.message); ui.clear(); }
+        busy = false;
+      });
+      card.replaceChildren(...head,
+        h('div', { class: 'label code-hint' }, 'Код группы'),
+        ui.row,
+        h('p', { class: 'hint' }, '6 цифр — код выдаёт куратор или администратор'),
+        err);
+      ui.row.querySelector('input').focus();
+    } else if (mode === 'teacher') {
+      let busy = false;
+      let layoutWarned = false;
+      const key = h('input', { class: 'input key-input', type: 'text', autocomplete: 'off', autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', placeholder: 'XXXX-XXXX', 'aria-label': 'Личный ключ' });
+      const btn = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, 'Войти');
+      key.addEventListener('input', () => {
+        const raw = key.value;
+        if (/[А-Яа-яЁё]/.test(raw)) { showErr('Переключите клавиатуру на английскую раскладку: ключ состоит из латинских букв и цифр'); layoutWarned = true; }
+        else if (layoutWarned) { err.hidden = true; layoutWarned = false; }
+        const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+        key.value = clean.length > 4 ? clean.slice(0, 4) + '-' + clean.slice(4) : clean;
+      });
+      const form = h('form', { class: 'stack', onsubmit: async ev => {
+        ev.preventDefault();
+        if (busy) return;
+        busy = true;
+        btn.disabled = true;
+        try {
+          me = await api('POST', '/api/login/teacher', { key: key.value });
+          afterLogin();
+        } catch (e) { showErr(e.message); }
+        busy = false;
+        btn.disabled = false;
+      } },
+        h('div', { class: 'field' },
+          h('label', { class: 'label' }, 'Личный ключ'),
+          h('div', { class: 'key-wrap' }, icon('key'), key),
+          h('div', { class: 'hint' }, 'Ключ выдаёт администратор. Вы увидите только свои лекции и сможете добавлять новые.')),
+        err, btn,
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { mode = 'admin'; paint(); } }, 'Вход для администратора'));
+      card.replaceChildren(...head, form);
+    } else {
+      const login = h('input', { class: 'input', type: 'text', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', placeholder: 'admin' });
+      const pass = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', placeholder: '••••••••' });
+      const btn = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, 'Войти');
+      const form = h('form', { class: 'stack', onsubmit: async ev => {
+        ev.preventDefault();
+        btn.disabled = true;
+        try {
+          me = await api('POST', '/api/login/admin', { login: login.value, password: pass.value });
+          afterLogin();
+        } catch (e) { showErr(e.message); pass.value = ''; }
+        btn.disabled = false;
+      } },
+        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Логин администратора'), login),
+        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Пароль'), pass),
+        err, btn,
+        h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => { mode = 'teacher'; paint(); } }, 'Назад к входу по ключу'));
+      card.replaceChildren(...head, form);
+    }
+  }
+  paint(message);
+}
+
+function afterLogin() {
+  if (location.hash && location.hash !== '#/') location.hash = '#/';
+  else render();
+}
+
+function showForcedPassword() {
+  const err = h('div', { class: 'error', hidden: true, role: 'alert' });
+  const oldPw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
+  const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+  const n2 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+  const btn = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, 'Сохранить пароль');
+  const form = h('form', { class: 'stack', onsubmit: async ev => {
+    ev.preventDefault();
+    err.hidden = true;
+    if (n1.value !== n2.value) { err.textContent = 'Новые пароли не совпадают'; err.hidden = false; return; }
+    btn.disabled = true;
+    try {
+      await api('POST', '/api/password', { old: oldPw.value, new: n1.value });
+      me.must_change = false;
+      toast('Пароль изменён');
+      render();
+    } catch (e) { err.textContent = e.message; err.hidden = false; }
+    btn.disabled = false;
+  } },
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Временный пароль'), oldPw),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Новый пароль (от 8 символов)'), n1),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Повторите новый пароль'), n2),
+    err, btn);
+  $app.replaceChildren(h('div', { class: 'login-wrap' },
+    h('div', { class: 'card login-card' },
+      h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      h('h1', { class: 'h1' }, 'Смена пароля'),
+      h('p', { class: 'sub' }, 'Вы вошли с временным паролем. Придумайте свой — без этого портал недоступен.'),
+      form,
+      h('button', { class: 'btn btn-ghost btn-block', onclick: doLogout }, 'Выйти'))));
+}
+
+async function doLogout() {
+  try { await api('POST', '/api/logout'); } catch (e) { /* уже вышли */ }
+  me = null;
+  location.hash = '#/';
+  render();
+}
+
+// ------------------------------------------------------------------ каркас
+const ROUTES = [
+  [/^\/$/, viewLectures, 'list'],
+  [/^\/lecture\/(\d+)$/, viewLecture, 'list'],
+  [/^\/new$/, viewForm, 'new'],
+  [/^\/edit\/(\d+)$/, viewForm, 'new'],
+  [/^\/library$/, viewLibrary, 'library'],
+  [/^\/book\/new$/, viewBookForm, 'library'],
+  [/^\/book\/import$/, viewBookImport, 'library'],
+  [/^\/book\/edit\/(\d+)$/, viewBookForm, 'library'],
+  [/^\/book\/(\d+)$/, viewBook, 'library'],
+  [/^\/admin$/, viewAdmin, 'admin'],
+  [/^\/profile$/, viewProfile, 'profile'],
+];
+
+function parseRoute() {
+  const path = (location.hash.replace(/^#/, '') || '/');
+  for (const [rx, view, tab] of ROUTES) {
+    const m = rx.exec(path);
+    if (m) return { view, tab, params: m.slice(1), path };
+  }
+  return { view: viewLectures, tab: 'list', params: [], path: '/' };
+}
+
+function header(r) {
+  const deep = r.path !== '/' && !['/profile', '/admin', '/new', '/library'].includes(r.path);
+  const sub = me.role === 'student' ? ('Группа ' + me.group.name) : me.user.full_name;
+  return h('div', null,
+    h('div', { class: 'top' },
+      deep ? h('button', { class: 'btn btn-icon', 'aria-label': 'Назад', onclick: () => {
+        if (history.length > 1) history.back(); else location.hash = '#/';
+      } }, icon('back')) : h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      h('div', { class: 'grow' },
+        h('div', { class: 'brand-title' }, cfg.title),
+        h('div', { class: 'brand-sub' }, sub))),
+    h('div', { class: 'dash' }));
+}
+
+function tabbar(r) {
+  const items = [['list', '#/', 'list', me.role === 'teacher' ? 'Мои лекции' : 'Лекции']];
+  items.push(['library', '#/library', 'book', 'Книги']); // короткая подпись: у администратора пять вкладок
+  if (isStaff()) items.push(['new', '#/new', 'plus', 'Добавить']);
+  if (me.role === 'admin') items.push(['admin', '#/admin', 'shield', 'Админка']);
+  items.push(['profile', '#/profile', 'user', 'Профиль']);
+  return h('nav', { class: 'tabbar' }, items.map(([key, href, ic, label]) =>
+    h('a', { class: 'tab' + (r.tab === key ? ' active' : ''), href }, icon(ic), label)));
+}
+
+async function render() {
+  const token = ++navToken;
+  listReload = null;
+  if (!me) return showLogin();
+  if (me.must_change) return showForcedPassword();
+  let r = parseRoute();
+  if ((r.tab === 'new' && !isStaff()) || (r.tab === 'admin' && me.role !== 'admin')) {
+    location.hash = '#/';
+    return;
+  }
+  document.title = cfg.title;
+  const main = h('main', { class: 'content' }, h('div', { class: 'loading' }, 'Загрузка…'));
+  $app.replaceChildren(h('div', { class: 'screen' }, header(r), main, tabbar(r)));
+  window.scrollTo(0, 0);
+  try {
+    const node = await r.view(r.params);
+    if (token !== navToken) return;
+    listReload = (node && node.reload) || null;
+    main.replaceChildren(...[].concat(node).filter(Boolean));
+  } catch (e) {
+    if (token !== navToken) return;
+    if (e.status === 401) { me = null; return showLogin('Сессия закончилась — войдите снова'); }
+    if (e.code === 'password_change_required') { me.must_change = true; return render(); }
+    main.replaceChildren(h('div', { class: 'card stack' },
+      h('div', { class: 'error' }, e.message || 'Не удалось загрузить'),
+      h('button', { class: 'btn', onclick: render }, icon('refresh'), 'Повторить')));
+  }
+}
+
+// ------------------------------------------------------------------ список лекций
+function lectureCard(l, seen) {
+  const videoCount = (l.video ? 1 : 0) + l.files.filter(f => f.kind === 'video').length;
+  const other = l.files.filter(f => f.kind !== 'video').length;
+  return h('a', { class: 'card lecture', href: '#/lecture/' + l.id },
+    h('div', { class: 'row between' },
+      h('span', { class: 'tag' }, l.subject),
+      seen ? h('span', { class: 'seen' }, icon('check'), 'Просмотрено') : null),
+    h('h3', null, l.title),
+    h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
+    h('div', { class: 'badges' },
+      videoCount ? h('span', { class: 'badge' }, icon('play'), 'Видео') : null,
+      other ? h('span', { class: 'badge' }, icon('file'), other + ' ' + plural(other, 'файл', 'файла', 'файлов')) : null,
+      isStaff() && l.groups ? l.groups.map(g => h('span', { class: 'badge' }, icon('users'), g.name)) : null,
+      isStaff() ? h('span', { class: 'badge' }, icon('eye'), String(l.views)) : null,
+      isStaff() && !l.groups.length ? h('span', { class: 'badge off' }, 'нет групп') : null));
+}
+
+async function viewLectures() {
+  const first = await api('GET', '/api/lectures');
+  let lectures = first.lectures;
+  syncToken = first.token;
+  let seenSet = watched();
+  let subjects = [];
+  const calcSubjects = () => {
+    subjects = [...new Set(lectures.map(l => l.subject))].sort((a, b) => a.localeCompare(b, 'ru'));
+    if (filters.subject && !subjects.includes(filters.subject)) filters.subject = '';
+  };
+  calcSubjects();
+
+  const chips = h('div', { class: 'chips' });
+  const list = h('div', { class: 'stack' });
+
+  function paint() {
+    seenSet = watched();
+    const q = filters.q.trim().toLowerCase();
+    const shown = lectures.filter(l =>
+      (!filters.subject || l.subject === filters.subject) &&
+      (!q || (l.title + ' ' + l.subject + ' ' + l.teacher.name).toLowerCase().includes(q)));
+    fill(chips,
+      h('button', { class: 'chip' + (!filters.subject ? ' active' : ''), onclick: () => { filters.subject = ''; paint(); } }, 'Все'),
+      subjects.map(s => h('button', { class: 'chip' + (filters.subject === s ? ' active' : ''), onclick: () => { filters.subject = s; paint(); } }, s)));
+    if (!shown.length) {
+      list.replaceChildren(h('div', { class: 'empty' },
+        h('div', { class: 'big' }, lectures.length ? 'Ничего не найдено' : (isStaff() ? 'Лекций пока нет' : 'Пока нет лекций для вашей группы')),
+        lectures.length ? 'Попробуйте изменить запрос или выбрать «Все».' : (isStaff() ? h('a', { class: 'btn btn-primary', href: '#/new' }, icon('plus'), 'Добавить лекцию') : 'Загляните позже — преподаватели добавят материалы.')));
+      return;
+    }
+    fill(list, shown.map(l => lectureCard(l, seenSet.has(l.id))));
+  }
+
+  const search = h('input', {
+    class: 'input search', type: 'search', placeholder: 'Поиск по лекциям', value: filters.q,
+    'aria-label': 'Поиск', oninput: e => { filters.q = e.target.value; paint(); },
+  });
+  paint();
+
+  // Вызывается, когда сервер сообщил, что список изменился: обновляем на месте, поиск и фильтр остаются
+  const reload = async () => {
+    const data = await api('GET', '/api/lectures');
+    const known = new Set(lectures.map(l => l.id));
+    const fresh = data.lectures.filter(l => !known.has(l.id));
+    lectures = data.lectures;
+    syncToken = data.token;
+    calcSubjects();
+    paint();
+    if (fresh.length) toast(fresh.length === 1 ? 'Новая лекция: ' + fresh[0].title : 'Новых лекций: ' + fresh.length);
+  };
+  // Место под баннер «новая версия приложения»: заполняется сразу и позже, если версия появилась, пока приложение открыто
+  const noticeSlot = h('div', { class: 'notice-slot' });
+  fill(noticeSlot, updateNotice());
+  reload.refreshNotice = () => fill(noticeSlot, updateNotice());
+  return Object.assign([noticeSlot, search, chips, list], { reload });
+}
+
+// ------------------------------------------------------------------ лекция
+function fileRow(f, onDelete) {
+  const ico = f.kind === 'video' ? 'play' : 'file';
+  return h('div', { class: 'file-row' },
+    h('div', { class: 'file-ico' }, icon(ico)),
+    h('div', { class: 'file-info' },
+      h('div', { class: 'file-name' }, f.name),
+      h('div', { class: 'file-size' }, fmtSize(f.size))),
+    h('div', { class: 'file-actions' },
+      onDelete ? h('button', { type: 'button', class: 'btn btn-sm btn-icon btn-danger', 'aria-label': 'Удалить файл', onclick: onDelete }, icon('trash')) : [
+        f.inline ? h('a', { class: 'btn btn-sm btn-icon', href: '/files/' + f.id, target: '_blank', rel: 'noopener', 'aria-label': 'Открыть' }, icon('external')) : null,
+        h('a', { class: 'btn btn-sm btn-icon', href: '/files/' + f.id + '?download=1', 'aria-label': 'Скачать' }, icon('download'))]));
+}
+
+async function viewLecture([id]) {
+  const { lecture: l } = await api('GET', '/api/lectures/' + id);
+  const videos = l.files.filter(f => f.kind === 'video');
+  const nodes = [];
+  nodes.push(h('div', { class: 'stack' },
+    h('div', null, h('span', { class: 'tag' }, l.subject)),
+    h('h1', { class: 'h1' }, l.title),
+    h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at))));
+
+  if (l.video) {
+    nodes.push(h('div', { class: 'player' }, h('iframe', {
+      src: l.video.embed_url, title: l.title, loading: 'lazy', allowfullscreen: true,
+      allow: 'fullscreen; picture-in-picture; encrypted-media', referrerpolicy: 'strict-origin-when-cross-origin',
+      sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox',
+    })));
+    nodes.push(h('a', { class: 'btn btn-sm btn-ghost', href: l.video.source_url, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Открыть на сайте видеохостинга'));
+  }
+  videos.forEach(v => nodes.push(h('div', { class: 'player' }, h('video', {
+    controls: true, playsinline: true, preload: 'metadata', src: '/files/' + v.id, 'aria-label': v.name,
+  }))));
+
+  if (l.description) nodes.push(h('div', { class: 'card desc' }, l.description));
+
+  if (l.files.length) {
+    nodes.push(h('div', { class: 'stack' },
+      h('h2', { class: 'h2' }, 'Материалы'),
+      h('div', { class: 'files' }, l.files.map(f => fileRow(f)))));
+  }
+  if (!l.video && !l.files.length && !l.description) {
+    nodes.push(h('div', { class: 'empty' }, 'К этой лекции пока ничего не прикреплено.'));
+  }
+
+  if (me.role === 'student') {
+    let on = watched().has(l.id);
+    const btn = h('button', { class: 'btn btn-block' });
+    const paintBtn = () => {
+      btn.className = 'btn btn-block' + (on ? '' : ' btn-primary');
+      btn.replaceChildren(icon('check'), on ? 'Отмечено как просмотренное' : 'Отметить как просмотренное');
+    };
+    btn.addEventListener('click', () => { on = !on; setWatched(l.id, on); paintBtn(); });
+    paintBtn();
+    nodes.push(btn);
+  } else {
+    nodes.push(h('div', { class: 'card stack' },
+      h('div', { class: 'row wrap' },
+        (l.groups || []).map(g => h('span', { class: 'badge' }, icon('users'), g.name)),
+        h('span', { class: 'badge' }, icon('eye'), l.views + ' ' + plural(l.views, 'просмотр', 'просмотра', 'просмотров'))),
+      l.can_edit ? h('div', { class: 'row' },
+        h('a', { class: 'btn btn-block', href: '#/edit/' + l.id }, icon('edit'), 'Изменить'),
+        h('button', { class: 'btn btn-danger', 'aria-label': 'Удалить лекцию', onclick: async () => {
+          if (!confirm('Удалить лекцию «' + l.title + '» вместе с файлами?')) return;
+          try { await api('DELETE', '/api/lectures/' + l.id); toast('Лекция удалена'); location.hash = '#/'; } catch (e) { handleErr(e); }
+        } }, icon('trash')),
+      ) : null));
+  }
+  return nodes;
+}
+
+// ------------------------------------------------------------------ форма лекции
+function uploadFile(lid, file, onProgress) { return uploadTo('/api/lectures/' + lid + '/files', file, onProgress); }
+
+function uploadTo(url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.setRequestHeader('X-Requested-With', 'portal');
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Filename', encodeURIComponent(file.name));
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onload = () => {
+      let d = null;
+      try { d = JSON.parse(xhr.responseText); } catch (e) { /* ignore */ }
+      if (xhr.status < 300) resolve(d);
+      else reject(new ApiError(xhr.status, (d && d.error) || ('Ошибка ' + xhr.status)));
+    };
+    xhr.onerror = () => reject(new ApiError(0, 'Обрыв соединения'));
+    xhr.send(file);
+  });
+}
+
+async function viewForm(params) {
+  const editId = params[0] ? Number(params[0]) : null;
+  const [groupsRes, listRes, detail] = await Promise.all([
+    api('GET', '/api/groups'),
+    api('GET', '/api/lectures'),
+    editId ? api('GET', '/api/lectures/' + editId) : Promise.resolve(null),
+  ]);
+  const lec = detail ? detail.lecture : null;
+  if (lec && !lec.can_edit) throw new ApiError(403, 'Нет прав на изменение этой лекции');
+  const subjects = [...new Set(listRes.lectures.map(l => l.subject))];
+  const selected = new Set(lec ? lec.groups.map(g => g.id) : []);
+  const pending = [];
+  const err = h('div', { class: 'error', hidden: true, role: 'alert' });
+  const showErr = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+
+  const title = h('input', { class: 'input', type: 'text', maxlength: '150', value: lec ? lec.title : '', placeholder: 'Например: Реляционная модель данных' });
+  const subject = h('input', { class: 'input', type: 'text', maxlength: '100', list: 'subjects', value: lec ? lec.subject : '', placeholder: 'Например: МДК.01.02 Базы данных' });
+  const desc = h('textarea', { class: 'textarea', maxlength: '5000', placeholder: 'О чём лекция, что повторить к следующему занятию…' });
+  desc.value = lec ? lec.description : '';
+  const video = h('input', { class: 'input', type: 'url', inputmode: 'url', autocapitalize: 'none', value: lec && lec.video ? lec.video.source_url : '', placeholder: 'https://rutube.ru/video/…' });
+
+  const groupBox = h('div', { class: 'wrapchips' });
+  function paintGroups() {
+    fill(groupBox, groupsRes.groups.map(g => {
+      const on = selected.has(g.id);
+      const cb = h('input', { type: 'checkbox', checked: on });
+      const lab = h('label', { class: 'chip check' + (on ? ' on' : '') }, cb, on ? icon('check') : null, g.name);
+      cb.addEventListener('change', () => { if (cb.checked) selected.add(g.id); else selected.delete(g.id); paintGroups(); });
+      return lab;
+    }));
+  }
+  paintGroups();
+
+  const existing = h('div', { class: 'files' });
+  function paintExisting() {
+    fill(existing, (lec ? lec.files : []).map(f => fileRow(f, async () => {
+      if (!confirm('Удалить файл «' + f.name + '»?')) return;
+      try {
+        await api('DELETE', '/api/files/' + f.id);
+        lec.files = lec.files.filter(x => x.id !== f.id);
+        paintExisting();
+      } catch (e) { handleErr(e); }
+    })));
+  }
+  paintExisting();
+
+  const pendingBox = h('div', { class: 'files' });
+  function paintPending() {
+    fill(pendingBox, pending.map((p, i) => {
+      const bar = h('div', { class: 'bar' });
+      p.bar = bar;
+      return h('div', { class: 'file-row' },
+        h('div', { class: 'file-ico' }, icon('file')),
+        h('div', { class: 'file-info' },
+          h('div', { class: 'file-name' }, p.file.name),
+          h('div', { class: 'file-size' }, fmtSize(p.file.size)),
+          h('div', { class: 'progress' }, bar)),
+        h('button', { type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': 'Убрать', onclick: () => { pending.splice(i, 1); paintPending(); } }, icon('x')));
+    }));
+  }
+
+  const picker = h('input', { type: 'file', multiple: true, hidden: true,
+    accept: cfg.allowed_extensions.join(',') });
+  picker.addEventListener('change', () => {
+    const room = cfg.max_files - (lec ? lec.files.length : 0) - pending.length;
+    let skipped = 0;
+    for (const f of picker.files) {
+      const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
+      if (!cfg.allowed_extensions.includes(ext)) { skipped++; showErr('Тип файла «' + f.name + '» не поддерживается'); continue; }
+      if (f.size > cfg.max_upload_mb * 1048576) { skipped++; showErr('Файл «' + f.name + '» больше ' + cfg.max_upload_mb + ' МБ'); continue; }
+      if (pending.length >= room) { showErr('Слишком много файлов: максимум ' + cfg.max_files + ' на лекцию'); break; }
+      pending.push({ file: f });
+    }
+    picker.value = '';
+    paintPending();
+  });
+
+  const submit = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, lec ? 'Сохранить' : 'Опубликовать');
+  const form = h('form', { class: 'stack', novalidate: true, onsubmit: async ev => {
+    ev.preventDefault();
+    err.hidden = true;
+    if (!title.value.trim()) return showErr('Введите название лекции');
+    if (!subject.value.trim()) return showErr('Укажите предмет');
+    if (!selected.size) return showErr('Выберите хотя бы одну группу');
+    submit.disabled = true;
+    const payload = { title: title.value, subject: subject.value, description: desc.value, group_ids: [...selected], video_url: video.value };
+    let lid = editId;
+    try {
+      if (editId) await api('PUT', '/api/lectures/' + editId, payload);
+      else lid = (await api('POST', '/api/lectures', payload)).lecture.id;
+    } catch (e) { submit.disabled = false; return showErr(e.message); }
+    let failed = 0;
+    for (const p of pending) {
+      try { await uploadFile(lid, p.file, r => { if (p.bar) p.bar.style.width = Math.round(r * 100) + '%'; }); if (p.bar) p.bar.className = 'bar done'; }
+      catch (e) { failed++; if (p.bar) p.bar.className = 'bar fail'; showErr('«' + p.file.name + '»: ' + e.message); }
+    }
+    submit.disabled = false;
+    if (failed) { toast('Лекция сохранена, но не все файлы загрузились', true); if (!editId) location.hash = '#/edit/' + lid; return; }
+    toast(editId ? 'Изменения сохранены' : 'Лекция опубликована');
+    location.hash = '#/lecture/' + lid;
+  } },
+    h('h1', { class: 'h1' }, lec ? 'Изменить лекцию' : 'Новая лекция'),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Название'), title),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Предмет'), subject, h('datalist', { id: 'subjects' }, subjects.map(s => h('option', { value: s })))),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Описание'), desc),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Группы, которым доступна лекция'),
+      groupsRes.groups.length ? groupBox : h('div', { class: 'hint' }, 'Групп пока нет — попросите администратора создать их.')),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Ссылка на видео'), video,
+      h('div', { class: 'hint' }, 'RuTube, VK Видео или YouTube. Видео не хранится на портале — оно встраивается.')),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Файлы'),
+      existing, pendingBox, picker,
+      h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Добавить файлы'),
+      h('div', { class: 'hint' }, 'PDF, презентации, документы, видео MP4/WebM. До ' + cfg.max_upload_mb + ' МБ каждый.')),
+    err, submit);
+  return h('div', { class: 'card' }, form);
+}
+
+// ------------------------------------------------------------------ библиотека
+const COVER_COLORS = 8;
+function coverClass(text) {
+  let n = 0;
+  for (const ch of text) n = (n * 31 + ch.codePointAt(0)) % 9973;
+  return 'cover c' + (n % COVER_COLORS);
+}
+function bookLabel(b) { return b.file ? b.file.ext.toUpperCase() : (b.link ? 'WWW' : '—'); }
+
+function cover(b, big) {
+  return h('div', { class: coverClass(b.category) + (big ? ' big' : '') }, icon('book'), h('span', null, bookLabel(b)));
+}
+
+function bookMeta(b) {
+  const parts = [b.year, b.publisher].filter(Boolean);
+  return parts.length ? parts.join(' · ') : '';
+}
+
+function bookCard(b) {
+  const noSource = isStaff() && !b.file && !b.link;
+  return h('a', { class: 'card book-card', href: '#/book/' + b.id },
+    cover(b),
+    h('div', { class: 'grow' },
+      h('div', null, h('span', { class: 'tag' }, b.category)),
+      h('h3', null, b.title),
+      b.authors ? h('div', { class: 'meta' }, b.authors) : null,
+      bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null,
+      h('div', { class: 'badges' },
+        b.file ? h('span', { class: 'badge' }, icon('file'), b.file.ext.toUpperCase() + ', ' + fmtSize(b.file.size)) : null,
+        b.link ? h('span', { class: 'badge' }, icon('external'), 'по ссылке') : null,
+        noSource ? h('span', { class: 'badge off' }, 'нет файла') : null)));
+}
+
+async function viewLibrary() {
+  const first = await api('GET', '/api/books');
+  let books = first.books;
+  let categories = first.categories;
+  syncToken = first.token;
+  if (filters.bcat && !categories.includes(filters.bcat)) filters.bcat = '';
+
+  const chips = h('div', { class: 'chips' });
+  const list = h('div', { class: 'stack' });
+  const count = h('div', { class: 'hint' });
+
+  function paint() {
+    const q = filters.bq.trim().toLowerCase();
+    const shown = books
+      .filter(b => (!filters.bcat || b.category === filters.bcat) &&
+        (!q || (b.title + ' ' + b.authors + ' ' + b.category + ' ' + b.publisher).toLowerCase().includes(q)))
+      .sort((a, b) => a.title.localeCompare(b.title, 'ru'));
+    fill(chips,
+      h('button', { class: 'chip' + (!filters.bcat ? ' active' : ''), onclick: () => { filters.bcat = ''; paint(); } }, 'Все'),
+      categories.map(c => h('button', { class: 'chip' + (filters.bcat === c ? ' active' : ''), onclick: () => { filters.bcat = c; paint(); } }, c)));
+    fill(count, books.length ? 'Найдено: ' + shown.length + ' из ' + books.length : '');
+    if (!shown.length) {
+      list.replaceChildren(h('div', { class: 'empty' },
+        h('div', { class: 'big' }, books.length ? 'Ничего не найдено' : 'В библиотеке пока нет книг'),
+        books.length ? 'Попробуйте изменить запрос или выбрать «Все».' : (isStaff() ? 'Добавьте первый учебник кнопками выше.' : 'Загляните позже — преподаватели добавят учебники.')));
+      return;
+    }
+    fill(list, shown.map(bookCard));
+  }
+
+  const search = h('input', {
+    class: 'input search', type: 'search', placeholder: 'Поиск по книгам', value: filters.bq,
+    'aria-label': 'Поиск по библиотеке', oninput: e => { filters.bq = e.target.value; paint(); },
+  });
+  paint();
+
+  // Каталог изменился (книгу добавили с другого устройства) — обновляем на месте, поиск и фильтр остаются
+  const reload = async () => {
+    const data = await api('GET', '/api/books');
+    const known = new Set(books.map(b => b.id));
+    const fresh = data.books.filter(b => !known.has(b.id));
+    books = data.books;
+    categories = data.categories;
+    syncToken = data.token;
+    if (filters.bcat && !categories.includes(filters.bcat)) filters.bcat = '';
+    paint();
+    if (fresh.length) toast(fresh.length === 1 ? 'Новая книга: ' + fresh[0].title : 'Новых книг: ' + fresh.length);
+  };
+  reload.stateUrl = '/api/books/state';
+
+  const head = h('h1', { class: 'h1' }, 'Библиотека');
+  const adders = isStaff() ? h('div', { class: 'row' },
+    h('a', { class: 'btn btn-sm btn-primary', href: '#/book/new' }, icon('plus'), 'Добавить книгу'),
+    h('a', { class: 'btn btn-sm', href: '#/book/import' }, icon('file'), 'Загрузить несколько')) : null;
+  return Object.assign([head, adders, search, chips, count, list,
+    h('p', { class: 'hint' }, 'Книги размещены для обучения в техникуме. Не распространяйте файлы за его пределами.')], { reload });
+}
+
+async function viewBook([id]) {
+  const { book: b } = await api('GET', '/api/books/' + id);
+  const nodes = [];
+  nodes.push(h('div', { class: 'book-head' },
+    cover(b, true),
+    h('div', { class: 'stack' },
+      h('div', null, h('span', { class: 'tag' }, b.category)),
+      h('h1', { class: 'h1' }, b.title),
+      b.authors ? h('div', { class: 'meta' }, b.authors) : null,
+      bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null)));
+
+  const actions = [];
+  if (b.file) {
+    if (b.file.inline) actions.push(h('a', { class: 'btn btn-primary btn-block', href: '/files/book/' + b.id, target: '_blank', rel: 'noopener' }, icon('eye'), 'Читать'));
+    actions.push(h('a', { class: 'btn btn-block' + (b.file.inline ? '' : ' btn-primary'), href: '/files/book/' + b.id + '?download=1' },
+      icon('download'), 'Скачать · ' + b.file.ext.toUpperCase() + ', ' + fmtSize(b.file.size)));
+  }
+  if (b.link && /^https?:\/\//i.test(b.link)) {
+    let host = '';
+    try { host = new URL(b.link).hostname; } catch (e) { /* адрес проверен сервером */ }
+    actions.push(h('a', { class: 'btn btn-block' + (b.file ? '' : ' btn-primary'), href: b.link, target: '_blank', rel: 'noopener noreferrer' },
+      icon('external'), host ? 'Открыть на ' + host : 'Открыть по ссылке'));
+  }
+  if (actions.length) nodes.push(h('div', { class: 'stack' }, actions));
+  else nodes.push(h('div', { class: 'empty' }, 'У книги пока нет ни файла, ни ссылки. Студенты её не видят — добавьте файл через «Изменить».'));
+
+  if (b.file && !b.file.inline) nodes.push(h('p', { class: 'hint' }, 'Файл ' + b.file.ext.toUpperCase() + ' откроется в программе для чтения на вашем устройстве.'));
+  if (b.description) nodes.push(h('div', { class: 'card desc' }, b.description));
+  if (b.source) nodes.push(h('div', { class: 'card' }, kv('shield', 'Источник и основание размещения', b.source)));
+  nodes.push(h('div', { class: 'meta' }, 'Добавил(а): ' + b.added_by.name + ' · ' + fmtDate(b.created_at)));
+
+  if (b.can_edit) {
+    nodes.push(h('div', { class: 'row' },
+      h('a', { class: 'btn btn-block', href: '#/book/edit/' + b.id }, icon('edit'), 'Изменить'),
+      h('button', { class: 'btn btn-danger', 'aria-label': 'Удалить книгу', onclick: async () => {
+        if (!confirm('Удалить книгу «' + b.title + '» вместе с файлом?')) return;
+        try { await api('DELETE', '/api/books/' + b.id); toast('Книга удалена'); location.hash = '#/library'; } catch (e) { handleErr(e); }
+      } }, icon('trash'))));
+  }
+  return nodes;
+}
+
+async function viewBookForm(params) {
+  const editId = params[0] ? Number(params[0]) : null;
+  const [list, detail] = await Promise.all([
+    api('GET', '/api/books'),
+    editId ? api('GET', '/api/books/' + editId) : Promise.resolve(null),
+  ]);
+  const book = detail ? detail.book : null;
+  if (book && !book.can_edit) throw new ApiError(403, 'Править можно только свои книги');
+  let pending = null;
+  let hadFile = !!(book && book.file);
+  const err = h('div', { class: 'error', hidden: true, role: 'alert' });
+  const showErr = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+  const text = (value, ph, max) => h('input', { class: 'input', type: 'text', maxlength: String(max), value: value || '', placeholder: ph });
+
+  const title = text(book && book.title, 'Например: Основы информационной безопасности', 200);
+  const authors = text(book && book.authors, 'Например: Шаньгин В.Ф.', 200);
+  const category = text(book && book.category, 'Например: ОП.01 Основы информационной безопасности', 100);
+  const year = h('input', { class: 'input', type: 'text', inputmode: 'numeric', maxlength: '4', value: book && book.year ? String(book.year) : '', placeholder: '2024' });
+  const publisher = text(book && book.publisher, 'Например: Академия', 100);
+  const desc = h('textarea', { class: 'textarea', maxlength: '3000', placeholder: 'О чём книга, какие разделы, для какого курса…' });
+  desc.value = book ? book.description : '';
+  const link = h('input', { class: 'input', type: 'url', inputmode: 'url', autocapitalize: 'none', value: book && book.link ? book.link : '', placeholder: 'https://…' });
+  const source = text(book && book.source, 'Например: издательство «Академия», по договору; свободная лицензия', 300);
+
+  const fileBox = h('div', { class: 'files' });
+  function paintFile() {
+    const rows = [];
+    if (pending) {
+      rows.push(h('div', { class: 'file-row' },
+        h('div', { class: 'file-ico' }, icon('file')),
+        h('div', { class: 'file-info' },
+          h('div', { class: 'file-name' }, pending.file.name),
+          h('div', { class: 'file-size' }, fmtSize(pending.file.size)),
+          h('div', { class: 'progress' }, (pending.bar = h('div', { class: 'bar' })))),
+        h('button', { type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': 'Убрать', onclick: () => { pending = null; paintFile(); } }, icon('x'))));
+    } else if (hadFile && book.file) {
+      rows.push(h('div', { class: 'file-row' },
+        h('div', { class: 'file-ico' }, icon('file')),
+        h('div', { class: 'file-info' },
+          h('div', { class: 'file-name' }, book.file.name),
+          h('div', { class: 'file-size' }, fmtSize(book.file.size))),
+        h('button', { type: 'button', class: 'btn btn-sm btn-icon btn-danger', 'aria-label': 'Удалить файл', onclick: async () => {
+          if (!confirm('Удалить файл книги «' + book.file.name + '»?')) return;
+          try { await api('DELETE', '/api/books/' + book.id + '/file'); book.file = null; hadFile = false; paintFile(); } catch (e) { handleErr(e); }
+        } }, icon('trash'))));
+    }
+    fill(fileBox, rows);
+  }
+  paintFile();
+
+  const picker = h('input', { type: 'file', hidden: true, accept: cfg.book_extensions.join(',') });
+  picker.addEventListener('change', () => {
+    const f = picker.files[0];
+    picker.value = '';
+    if (!f) return;
+    const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
+    if (!cfg.book_extensions.includes(ext)) return showErr('Тип файла «' + f.name + '» не поддерживается. Подойдут: ' + cfg.book_extensions.join(', '));
+    if (f.size > cfg.max_upload_mb * 1048576) return showErr('Файл «' + f.name + '» больше ' + cfg.max_upload_mb + ' МБ');
+    err.hidden = true;
+    pending = { file: f };
+    paintFile();
+  });
+
+  const submit = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, book ? 'Сохранить' : 'Добавить в библиотеку');
+  const form = h('form', { class: 'stack', novalidate: true, onsubmit: async ev => {
+    ev.preventDefault();
+    err.hidden = true;
+    if (!title.value.trim()) return showErr('Введите название книги');
+    if (!category.value.trim()) return showErr('Укажите дисциплину или раздел');
+    submit.disabled = true;
+    const payload = {
+      title: title.value, authors: authors.value, category: category.value, year: year.value.trim() || null,
+      publisher: publisher.value, description: desc.value, link: link.value, source: source.value,
+    };
+    let bid = editId;
+    try {
+      if (editId) await api('PUT', '/api/books/' + editId, payload);
+      else bid = (await api('POST', '/api/books', payload)).book.id;
+    } catch (e) { submit.disabled = false; return showErr(e.message); }
+    if (pending) {
+      try {
+        await uploadTo('/api/books/' + bid + '/file', pending.file, r => { if (pending && pending.bar) pending.bar.style.width = Math.round(r * 100) + '%'; });
+      } catch (e) {
+        submit.disabled = false;
+        toast('Книга сохранена, но файл не загрузился', true);
+        if (!editId) location.hash = '#/book/edit/' + bid;
+        return showErr('Файл: ' + e.message);
+      }
+    }
+    submit.disabled = false;
+    toast(editId ? 'Изменения сохранены' : 'Книга добавлена');
+    location.hash = '#/book/' + bid;
+  } },
+    h('h1', { class: 'h1' }, book ? 'Изменить книгу' : 'Новая книга'),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Название'), title),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Авторы'), authors),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Дисциплина или раздел'), category,
+      h('datalist', { id: 'book-cats' }, list.categories.map(c => h('option', { value: c }))),
+      h('div', { class: 'hint' }, 'По этому полю книги собираются в разделы библиотеки.')),
+    h('div', { class: 'row' },
+      h('div', { class: 'field grow' }, h('label', { class: 'label' }, 'Год издания'), year),
+      h('div', { class: 'field grow2' }, h('label', { class: 'label' }, 'Издательство'), publisher)),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Описание'), desc),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Файл книги'),
+      fileBox, picker,
+      h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), hadFile || pending ? 'Заменить файл' : 'Выбрать файл'),
+      h('div', { class: 'hint' }, 'PDF, EPUB или DjVu, до ' + cfg.max_upload_mb + ' МБ. Студенты увидят книгу, когда у неё появится файл или ссылка.')),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Ссылка на книгу'), link,
+      h('div', { class: 'hint' }, 'Если книга лежит во внешней электронной библиотеке (ЭБС) — можно дать ссылку вместо файла или вместе с ним.')),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Источник и основание размещения'), source,
+      h('div', { class: 'hint' }, 'Откуда книга и почему её можно разместить: правообладатель, договор, свободная лицензия, общественное достояние.')),
+    err, submit);
+  category.setAttribute('list', 'book-cats');
+  return h('div', { class: 'card' }, form);
+}
+
+function titleFromFileName(name) {
+  const base = name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return base.slice(0, 200);
+}
+
+async function viewBookImport() {
+  const list = await api('GET', '/api/books');
+  const items = [];
+  let running = false;
+  const err = h('div', { class: 'error', hidden: true, role: 'alert' });
+  const showErr = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+  const category = h('input', { class: 'input', type: 'text', maxlength: '100', list: 'import-cats', placeholder: 'Например: ОП.01 Основы информационной безопасности' });
+  const source = h('input', { class: 'input', type: 'text', maxlength: '300', placeholder: 'Например: издательство «Академия», по договору; свободная лицензия' });
+  const rows = h('div', { class: 'stack' });
+  const summary = h('div', { class: 'hint' });
+  const picker = h('input', { type: 'file', hidden: true, multiple: true, accept: cfg.book_extensions.join(',') });
+  const start = h('button', { class: 'btn btn-primary btn-block', type: 'button' }, 'Загрузить');
+
+  function paint() {
+    const todo = items.filter(it => !it.done).length;
+    fill(rows, items.map(it => {
+      it.status = h('div', { class: 'file-size' }, it.done ? 'Готово ✓' : (it.error ? 'Ошибка: ' + it.error : 'Ждёт загрузки'));
+      it.bar = h('div', { class: 'bar' });
+      if (it.done) it.bar.style.width = '100%';
+      return h('div', { class: 'card import-row' },
+        h('div', { class: 'row' },
+          h('input', { class: 'input grow', type: 'text', maxlength: '200', value: it.title, 'aria-label': 'Название книги', disabled: running || it.done,
+            oninput: e => { it.title = e.target.value; } }),
+          running || it.done ? null : h('button', { type: 'button', class: 'btn btn-sm btn-icon', 'aria-label': 'Убрать из списка',
+            onclick: () => { items.splice(items.indexOf(it), 1); paint(); } }, icon('x'))),
+        h('div', { class: 'file-size' }, it.file.name + ' · ' + fmtSize(it.file.size)),
+        h('div', { class: 'progress' }, it.bar),
+        it.status);
+    }));
+    start.disabled = running || !todo;
+    start.textContent = running ? 'Загружаю…' : (todo ? 'Загрузить: ' + todo : 'Загрузить');
+    fill(summary, items.length ? '' : 'Выберите файлы: PDF, EPUB или DjVu. Название каждой книги берётся из имени файла — его можно исправить до загрузки. Остальные сведения (авторов, год, описание) можно добавить позже, открыв книгу и нажав «Изменить».');
+  }
+
+  picker.addEventListener('change', () => {
+    const skipped = [];
+    for (const f of picker.files) {
+      const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
+      if (!cfg.book_extensions.includes(ext)) { skipped.push(f.name + ' — тип не поддерживается'); continue; }
+      if (f.size > cfg.max_upload_mb * 1048576) { skipped.push(f.name + ' — больше ' + cfg.max_upload_mb + ' МБ'); continue; }
+      if (items.some(it => it.file.name === f.name && it.file.size === f.size)) continue;
+      items.push({ file: f, title: titleFromFileName(f.name) || f.name, done: false, error: '', bookId: null });
+    }
+    picker.value = '';
+    if (skipped.length) showErr('Не добавлены: ' + skipped.join('; ')); else err.hidden = true;
+    paint();
+  });
+
+  start.addEventListener('click', async () => {
+    err.hidden = true;
+    if (!category.value.trim()) return showErr('Укажите дисциплину или раздел: по нему книги собираются в разделы библиотеки');
+    if (items.some(it => !it.done && !it.title.trim())) return showErr('У каждой книги должно быть название');
+    running = true;
+    paint();
+    let ok = 0, failed = 0;
+    for (const it of items.filter(x => !x.done)) {
+      it.error = '';
+      try {
+        if (!it.bookId) {
+          it.status.textContent = 'Создаю запись…';
+          it.bookId = (await api('POST', '/api/books', { title: it.title, category: category.value, source: source.value })).book.id;
+        }
+        it.status.textContent = 'Загружаю файл…';
+        await uploadTo('/api/books/' + it.bookId + '/file', it.file, r => { it.bar.style.width = Math.round(r * 100) + '%'; });
+        it.done = true; ok++;
+        it.status.textContent = 'Готово ✓';
+      } catch (e) {
+        if (e && e.status === 401) { running = false; return handleErr(e); }
+        it.error = e.message; failed++;
+        it.status.textContent = 'Ошибка: ' + e.message;
+      }
+    }
+    running = false;
+    paint();
+    if (failed) {
+      showErr('Загружено: ' + ok + ', не удалось: ' + failed + '. Нажмите «Загрузить», чтобы повторить неудачные. Записи без файла студентам не видны.');
+    } else {
+      toast('Загружено книг: ' + ok);
+      location.hash = '#/library';
+    }
+  });
+
+  paint();
+  return h('div', { class: 'card' }, h('div', { class: 'stack' },
+    h('h1', { class: 'h1' }, 'Загрузить несколько книг'),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Дисциплина или раздел (одна для всех)'), category,
+      h('datalist', { id: 'import-cats' }, list.categories.map(c => h('option', { value: c })))),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Источник и основание размещения (одно для всех)'), source,
+      h('div', { class: 'hint' }, 'Правообладатель, договор, свободная лицензия. Можно оставить пустым и указать позже.')),
+    picker,
+    h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Выбрать файлы'),
+    summary, rows, err, start));
+}
+
+// ------------------------------------------------------------------ профиль
+function kv(ic, k, v) {
+  return h('div', { class: 'kv' }, h('div', { class: 'ico' }, icon(ic)), h('div', null, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)));
+}
+
+async function viewProfile() {
+  const nodes = [];
+  if (me.role === 'student') {
+    nodes.push(h('div', { class: 'card' },
+      kv('users', 'Группа', me.group.name),
+      kv('cap', 'Роль', 'Студент'),
+      kv('key', 'Вход', 'по коду группы'),
+      cfg.org ? kv('school', 'Учебное заведение', cfg.org) : null));
+  } else {
+    nodes.push(h('div', { class: 'card' },
+      kv('user', 'Имя', me.user.full_name),
+      me.role === 'admin' ? kv('key', 'Логин', me.user.login) : kv('key', 'Вход', 'по личному ключу'),
+      kv('shield', 'Роль', roleName(me.role))));
+    if (me.role === 'admin') {
+      const err = h('div', { class: 'error', hidden: true });
+      const oldPw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
+      const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+      const btn = h('button', { class: 'btn btn-block', type: 'submit' }, 'Сменить пароль');
+      nodes.push(h('form', { class: 'card stack', onsubmit: async ev => {
+        ev.preventDefault();
+        err.hidden = true;
+        btn.disabled = true;
+        try {
+          await api('POST', '/api/password', { old: oldPw.value, new: n1.value });
+          oldPw.value = ''; n1.value = '';
+          toast('Пароль изменён');
+        } catch (e) { err.textContent = e.message; err.hidden = false; }
+        btn.disabled = false;
+      } },
+        h('h2', { class: 'h2' }, 'Смена пароля'),
+        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Текущий пароль'), oldPw),
+        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Новый пароль (от 8 символов)'), n1),
+        err, btn));
+    }
+  }
+  if (inApp) nodes.push(h('div', { class: 'card' }, kv('phone', 'Приложение', 'версия ' + appVersion)));
+  nodes.push(appPromo(), updateNotice());
+  nodes.push(h('button', { class: 'btn btn-block btn-danger', onclick: doLogout }, icon('logout'), 'Выйти'));
+  return nodes.filter(Boolean);
+}
+
+// ------------------------------------------------------------------ админка
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch (e) { toast(text); }
+}
+
+async function viewAdmin() {
+  let tab = 'groups';
+  const body = h('div', { class: 'stack' });
+  const seg = h('div', { class: 'seg' });
+
+  function paintSeg() {
+    seg.replaceChildren(
+      h('button', { class: tab === 'groups' ? 'active' : '', onclick: () => { tab = 'groups'; paint(); } }, icon('users'), 'Группы'),
+      h('button', { class: tab === 'users' ? 'active' : '', onclick: () => { tab = 'users'; paint(); } }, icon('school'), 'Преподаватели'));
+  }
+
+  async function paint() {
+    paintSeg();
+    body.replaceChildren(h('div', { class: 'loading' }, 'Загрузка…'));
+    try {
+      body.replaceChildren(...(tab === 'groups' ? await groupsPanel() : await usersPanel()));
+    } catch (e) { handleErr(e); }
+  }
+
+  async function groupsPanel() {
+    const { groups } = await api('GET', '/api/groups');
+    const name = h('input', { class: 'input', type: 'text', maxlength: '30', placeholder: 'Название, например 383 ИБ', 'aria-label': 'Название группы' });
+    const add = h('form', { class: 'row', onsubmit: async ev => {
+      ev.preventDefault();
+      if (!name.value.trim()) return;
+      try { await api('POST', '/api/admin/groups', { name: name.value }); toast('Группа создана'); paint(); } catch (e) { handleErr(e); }
+    } }, name, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Создать группу' }, icon('plus')));
+    const list = h('div', { class: 'card' }, groups.length ? groups.map(g => h('div', { class: 'item' },
+      h('div', { class: 'grow' },
+        h('div', { class: 't' }, g.name),
+        h('div', { class: 'meta' }, g.lectures + ' ' + plural(g.lectures, 'лекция', 'лекции', 'лекций'))),
+      h('button', { class: 'code-chip', title: 'Нажмите, чтобы скопировать', onclick: () => copyText(g.code) }, fmtCode(g.code)),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-sm btn-icon', 'aria-label': 'Новый код', title: 'Новый код', onclick: async () => {
+          if (!confirm('Выдать новый код группе ' + g.name + '? Студенты с прежним кодом будут выведены из системы.')) return;
+          try { await api('POST', '/api/admin/groups/' + g.id + '/code'); toast('Код обновлён'); paint(); } catch (e) { handleErr(e); }
+        } }, icon('refresh')),
+        h('button', { class: 'btn btn-sm btn-icon btn-danger', 'aria-label': 'Удалить группу', onclick: async () => {
+          if (!confirm('Удалить группу ' + g.name + '? Лекции останутся, но перестанут быть доступны этой группе.')) return;
+          try { await api('DELETE', '/api/admin/groups/' + g.id); toast('Группа удалена'); paint(); } catch (e) { handleErr(e); }
+        } }, icon('trash')))))
+      : h('div', { class: 'empty' }, 'Групп пока нет. Создайте первую выше.'));
+    return [seg, h('div', { class: 'card stack' }, h('h2', { class: 'h2' }, 'Новая группа'), add,
+      h('div', { class: 'hint' }, 'Код группы (6 цифр) выдаётся автоматически — его студенты вводят для входа.')), list];
+  }
+
+  async function usersPanel() {
+    const { users } = await api('GET', '/api/admin/users');
+    const fio = h('input', { class: 'input', type: 'text', maxlength: '100', placeholder: 'Например: Иванова А.П.', 'aria-label': 'ФИО преподавателя' });
+    const form = h('form', { class: 'card stack', onsubmit: async ev => {
+      ev.preventDefault();
+      if (!fio.value.trim()) return;
+      try {
+        const r = await api('POST', '/api/admin/users', { full_name: fio.value });
+        toast('Добавлен. Личный ключ: ' + r.user.key);
+        paint();
+      } catch (e) { handleErr(e); }
+    } },
+      h('h2', { class: 'h2' }, 'Новый преподаватель'),
+      h('div', { class: 'row' }, fio, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Добавить преподавателя' }, icon('plus'))),
+      h('div', { class: 'hint' }, 'Личный ключ создаётся автоматически и всегда виден здесь. ФИО пишите так же, как в расписании (например, Гайко Ю.М.) — тогда лекции потом привяжутся к парам.'));
+    const list = h('div', { class: 'card' }, users.length ? users.map(u => h('div', { class: 'item' },
+      h('div', { class: 'grow' },
+        h('div', { class: 't' }, u.full_name),
+        h('div', { class: 'row wrap' },
+          h('button', { class: 'code-chip', title: 'Нажмите, чтобы скопировать', onclick: () => copyText(u.key) }, u.key),
+          !u.active ? h('span', { class: 'pill warn' }, 'отключён') : null),
+        h('div', { class: 'meta' }, u.lectures + ' ' + plural(u.lectures, 'лекция', 'лекции', 'лекций'))),
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-sm btn-icon', 'aria-label': 'Новый ключ', title: 'Новый ключ', onclick: async () => {
+          if (!confirm('Выдать новый ключ для ' + u.full_name + '? Старый перестанет работать, преподаватель будет выведен из системы.')) return;
+          try { await api('POST', '/api/admin/users/' + u.id + '/key'); toast('Ключ обновлён'); paint(); } catch (e) { handleErr(e); }
+        } }, icon('refresh')),
+        h('button', { class: 'btn btn-sm' + (u.active ? ' btn-danger' : ''), onclick: async () => {
+          try { await api('PUT', '/api/admin/users/' + u.id, { active: !u.active }); paint(); } catch (e) { handleErr(e); }
+        } }, u.active ? 'Отключить' : 'Включить'))))
+      : h('div', { class: 'empty' }, 'Преподавателей пока нет. Добавьте первого выше.'));
+    return [seg, form, list];
+  }
+
+  paint();
+  return body;
+}
+
+// ------------------------------------------------------------------ старт
+window.addEventListener('hashchange', () => { if (me) render(); });
+
+// ------------------------------------------------------------------ синхронизация и сеть
+function setNet(online) { $net.hidden = online; }
+
+// Раз в cfg.sync_interval секунд спрашиваем у сервера «отпечаток» списка и обновляем его, только если он изменился.
+// Так лекция, добавленная с другого устройства (сайт, приложение), появляется сама, без перезагрузки.
+function startSync() {
+  let busy = false;
+  let appCheckedAt = Date.now();
+  // Приложение может быть открыто днями: раз в десяток проверок списка узнаём, не легла ли на сервер новая версия
+  async function checkApp() {
+    if (!inApp || Date.now() - appCheckedAt < Math.max(2, cfg.sync_interval || 30) * 10000) return;
+    appCheckedAt = Date.now();
+    try {
+      const res = await fetch('/api/app');
+      const a = res.ok ? await res.json() : null;
+      if (!a || !a.android) return;
+      const had = !!updateNotice();
+      appCfg = a;
+      if (!had && updateNotice()) {
+        if (listReload && listReload.refreshNotice) listReload.refreshNotice();
+        toast('Доступна новая версия приложения');
+      }
+    } catch (e) { /* нет связи — проверим в следующий раз */ }
+  }
+  async function tick() {
+    if (document.hidden || !navigator.onLine) return;
+    checkApp();
+    if (busy || !me || me.must_change || !listReload) return;
+    busy = true;
+    try {
+      const s = await api('GET', listReload.stateUrl || '/api/lectures/state');
+      if (s.token !== syncToken && listReload) await listReload();
+    } catch (e) {
+      if (e && e.status === 401) { me = null; showLogin('Сессия закончилась — войдите снова'); }
+      // остальное (нет связи, сбой сервера) пропускаем: повторим в следующий раз
+    }
+    busy = false;
+  }
+  setInterval(tick, Math.max(2, cfg.sync_interval || 30) * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+  window.addEventListener('online', () => { setNet(true); if (offlineScreen) location.reload(); else tick(); });
+  window.addEventListener('offline', () => setNet(false));
+  setNet(navigator.onLine);
+}
+
+function registerWorker() {
+  if (!('serviceWorker' in navigator)) return;
+  const go = () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* без https или в приватном режиме — работаем без офлайн-оболочки */ });
+  };
+  // к моменту вызова страница обычно уже загружена, и событие load не придёт
+  if (document.readyState === 'complete') go(); else window.addEventListener('load', go);
+}
+
+(async function boot() {
+  const getJson = async url => { try { return await (await fetch(url)).json(); } catch (e) { return null; } };
+  const [c, a, m] = await Promise.all([
+    getJson('/api/config'),
+    getJson('/api/app'),
+    api('GET', '/api/me').catch(e => (e.status === 0 ? 'offline' : null)),
+  ]);
+  if (c) cfg = Object.assign(cfg, c);
+  if (a && a.android) appCfg = a;
+  startSync();
+  registerWorker();
+  if (m === 'offline') return showOffline();
+  me = m;
+  render();
+})();
+})();

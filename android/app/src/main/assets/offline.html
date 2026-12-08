@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Нет подключения</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box;
+         background: #0b1021; color: #eef1fb; font-family: system-ui, sans-serif; text-align: center; }
+  .card { max-width: 340px; }
+  h1 { font-size: 22px; margin: 0 0 10px; }
+  p { color: #9aa3c4; line-height: 1.5; margin: 0 0 22px; }
+  a { display: inline-block; padding: 14px 28px; border-radius: 14px; background: #e8782f; color: #fff;
+      font-weight: 700; text-decoration: none; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Нет подключения</h1>
+    <!-- Текст — как в showOffline() в static/app.js, менять в обоих местах. -->
+    <p>Нет подключения к интернету. Лекции откроются, как только связь появится.</p>
+    <a href="app://retry">Повторить</a>
+  </div>
+</body>
+</html>

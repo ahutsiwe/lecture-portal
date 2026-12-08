@@ -1,0 +1,418 @@
+"""Проверка интерфейса в настоящем браузере (Chromium через Playwright) на размере экрана телефона.
+
+Нужно один раз:  pip install playwright && playwright install chromium
+Запуск:          python3 tests/ui_check.py
+Сервер поднимается во временной папке; ваши данные не затрагиваются. Скрипт сам заводит группу,
+преподавателя и лекции через API и затем проверяет, что видит человек на экране.
+"""
+import re
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_api import Client, PDF, DJVU, Server, ADMIN_PW  # noqa: E402
+
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+SHOTS = Path(__file__).resolve().parent / "ui-shots"
+SHOTS.mkdir(exist_ok=True)
+IPHONE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
+          "(KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")
+ANDROID = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+           "(KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36")
+problems = []
+
+
+def check(cond, msg):
+    print(("  ok   " if cond else "  FAIL ") + msg)
+    if not cond:
+        problems.append(msg)
+
+
+def main():
+    srv = Server(SYNC_INTERVAL="2")
+    try:
+        run(srv)
+    finally:
+        srv.stop()
+    print("\nПроблем: %d" % len(problems))
+    sys.exit(1 if problems else 0)
+
+
+def run(srv):
+    base = "http://127.0.0.1:%d" % srv.port
+    admin = Client(srv.port)
+    assert admin.post("/api/login/admin", {"login": "admin", "password": ADMIN_PW}).status == 200
+    grp = admin.post("/api/admin/groups", {"name": "383 ИБ"})["group"]
+    other = admin.post("/api/admin/groups", {"name": "381 П"})["group"]
+    tr = admin.post("/api/admin/users", {"full_name": "Иванова А.П."})["user"]
+    teacher = Client(srv.port)
+    assert teacher.post("/api/login/teacher", {"key": tr["key"]}).status == 200
+    for title, subj in (("Реляционная модель данных", "МДК.01.02 Базы данных"),
+                        ("Сложность алгоритмов", "Основы алгоритмизации"),
+                        ("Введение в SQL", "МДК.01.02 Базы данных")):
+        r = teacher.post("/api/lectures", {"title": title, "subject": subj, "group_ids": [grp["id"]]})
+        assert r.status == 201, r.data
+    teacher.upload(r["lecture"]["id"], "Конспект.pdf", PDF)
+    from urllib.parse import quote as _q
+    def add_book(**d):
+        base_d = {"authors": "Шаньгин В.Ф.", "year": 2023, "publisher": "Академия", "source": "Свободная лицензия"}
+        base_d.update(d)
+        return teacher.post("/api/books", base_d)["book"]
+    b_pdf = add_book(title="Основы информационной безопасности", category="ОП.01 Основы ИБ", description="Учебник для СПО")
+    teacher.req("POST", "/api/books/%d/file" % b_pdf["id"], raw=PDF, headers={"X-Filename": _q("Основы ИБ.pdf")})
+    add_book(title="Операционные системы", category="МДК.02 Системы", link="https://example.org/os")
+    b_draft = add_book(title="Черновик без файла", category="МДК.02 Системы")
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        errors = []
+
+        def watch(page):
+            page.on("pageerror", lambda e: errors.append("pageerror: %s" % e))
+            page.on("console", lambda m: errors.append("console %s: %s" % (m.type, m.text))
+                    if m.type == "error" and "Failed to load resource" not in m.text and "ERR_" not in m.text else None)
+
+        print("== студент: вход, список, поиск")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        page.screenshot(path=str(SHOTS / "01-login.png"))
+        page.locator(".digit").first.click()
+        page.keyboard.type("111111")
+        page.wait_for_selector(".error:not([hidden])")
+        check("Неверный код" in page.locator(".error").inner_text(), "неверный код → сообщение об ошибке")
+        page.locator(".digit").first.click()
+        page.keyboard.type(grp["code"])
+        page.wait_for_selector(".lecture")
+        check(page.locator(".lecture").count() == 3, "студент видит 3 лекции своей группы")
+        check("null" not in page.locator(".content").inner_text(), "в списке нет лишнего текста «null»")
+        page.screenshot(path=str(SHOTS / "02-list.png"))
+
+        print("== синхронизация: лекция добавлена с другого устройства")
+        page.fill("input[type=search]", "sql")
+        check(page.locator(".lecture").count() == 1, "поиск «sql» оставляет одну лекцию")
+        r = teacher.post("/api/lectures", {"title": "Транзакции и индексы", "subject": "МДК.01.02 Базы данных",
+                                            "group_ids": [grp["id"]]})
+        new_id = r["lecture"]["id"]
+        page.fill("input[type=search]", "")
+        for _ in range(40):  # до 8 секунд (страница сверяет список раз в 2 с); wait_for_function не годится: CSP запрещает eval
+            if page.locator(".lecture").count() == 4:
+                break
+            time.sleep(0.2)
+        check(page.locator(".lecture").count() == 4, "новая лекция появилась в списке без перезагрузки")
+        check("Транзакции и индексы" in page.locator("#toast").inner_text() or page.locator(".lecture h3", has_text="Транзакции").count() == 1,
+              "студент увидел новую лекцию (уведомление или карточка)")
+        page.fill("input[type=search]", "транзакц")
+        check(page.locator(".lecture").count() == 1, "после обновления поиск по-прежнему работает")
+        # лекция для другой группы студента не касается
+        teacher.post("/api/lectures", {"title": "Чужая", "subject": "x", "group_ids": [other["id"]]})
+        time.sleep(3)
+        page.fill("input[type=search]", "")
+        check(page.locator(".lecture").count() == 4, "лекция чужой группы в список не попадает")
+        teacher.req("DELETE", "/api/lectures/%d" % new_id)
+        for _ in range(40):
+            if page.locator(".lecture").count() == 3:
+                break
+            time.sleep(0.2)
+        check(page.locator(".lecture").count() == 3, "удалённая лекция исчезла из списка сама")
+
+        print("== без сети")
+        for _ in range(50):  # сервис-воркер должен успеть установиться и взять страницу под управление
+            if page.evaluate("!!(navigator.serviceWorker && navigator.serviceWorker.controller)"):
+                break
+            time.sleep(0.2)
+        check(page.evaluate("!!(navigator.serviceWorker && navigator.serviceWorker.controller)"), "сервис-воркер установлен")
+        ctx.set_offline(True)
+        page.wait_for_selector("#netbar:not([hidden])")
+        check("Нет подключения" in page.locator("#netbar").inner_text(), "показана полоса «Нет подключения»")
+        page.reload()
+        page.wait_for_selector(".login-card")
+        check("Нет подключения к интернету" in page.locator(".login-card").inner_text(),
+              "страница открывается без сети и объясняет, что случилось")
+        page.screenshot(path=str(SHOTS / "03-offline.png"))
+        ctx.set_offline(False)
+        page.wait_for_selector(".lecture", timeout=15000)
+        check(page.locator(".lecture").count() == 3, "связь вернулась → страница сама загрузила лекции")
+        check(page.locator("#netbar").is_hidden(), "полоса «Нет подключения» скрылась")
+        page.get_by_role("link", name="Профиль").click()
+        page.wait_for_selector(".kv")
+        check(page.locator(".install").count() == 0, "в iPhone-браузере предложений Android нет")
+        ctx.close()
+
+        print("== горизонтальная прокрутка")
+        ctx = browser.new_context(viewport={"width": 360, "height": 740}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        page.locator(".digit").first.click()
+        page.keyboard.type(grp["code"])
+        page.wait_for_selector(".lecture")
+        for url in ("/#/", "/#/profile"):
+            page.goto(base + url)
+            page.wait_for_timeout(400)
+            check(page.evaluate("document.documentElement.scrollWidth") <= 360, "%s: нет горизонтальной прокрутки" % url)
+        ctx.close()
+
+        print("== Android: браузер и приложение")
+        app_dir = srv.data / "app"
+        app_dir.mkdir()
+        (app_dir / "lecture-portal.apk").write_bytes(b"PK\x03\x04" + b"0" * 2048)
+        (app_dir / "version.json").write_text('{"version_code": 3, "version_name": "1.2.0"}', encoding="utf-8")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=ANDROID, is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        check("Скачать APK" in page.locator(".install").inner_text(), "обычный Chrome на Android: предложено скачать APK")
+        check(page.locator(".install a[href='/download/app.apk']").count() == 1, "ссылка ведёт на /download/app.apk")
+        page.screenshot(path=str(SHOTS / "04-android-promo.png"))
+        page.locator(".install button[aria-label='Закрыть']").click()
+        page.reload()
+        page.wait_for_selector(".digit")
+        check(page.locator(".install").count() == 0, "закрытое предложение больше не показывается")
+        ctx.close()
+
+        for ver, expect in ((1, True), (3, False)):
+            ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                                      user_agent=ANDROID + " LecturePortalApp/%d" % ver)
+            page = ctx.new_page()
+            watch(page)
+            page.goto(base)
+            page.wait_for_selector(".digit")
+            page.locator(".digit").first.click()
+            page.keyboard.type(grp["code"])
+            page.wait_for_selector(".lecture")
+            shown = page.locator(".install", has_text="новая версия").count() == 1
+            check(shown == expect, "приложение версии %d: баннер обновления %s" % (ver, "показан" if expect else "скрыт"))
+            if expect:
+                page.screenshot(path=str(SHOTS / "05-app-update.png"))
+                check(page.locator(".install a[href='/download/app.apk']").count() == 1, "в баннере ссылка на скачивание")
+            page.get_by_role("link", name="Профиль").click()
+            page.wait_for_selector(".kv")
+            check("версия %d" % ver in page.locator(".content").inner_text(), "в профиле видна версия приложения %d" % ver)
+            ctx.close()
+
+        print("== Android: новая версия появляется, пока приложение открыто")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True,
+                                  user_agent=ANDROID + " LecturePortalApp/3")
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        page.locator(".digit").first.click()
+        page.keyboard.type(grp["code"])
+        page.wait_for_selector(".lecture")
+        check(page.locator(".install", has_text="новая версия").count() == 0, "версия 3 = серверной: баннера нет")
+        (app_dir / "version.json").write_text('{"version_code": 4, "version_name": "1.2.1"}', encoding="utf-8")
+        try:
+            page.wait_for_selector(".install:has-text('новая версия')", timeout=45000)
+            appeared = True
+        except Exception:
+            appeared = False
+        check(appeared, "новая версия на сервере: баннер появился сам, без перезапуска приложения")
+        check(page.locator(".lecture").count() >= 1, "список лекций при этом на месте")
+        ctx.close()
+
+
+        print("== библиотека: студент")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        page.locator(".digit").first.click()
+        page.keyboard.type(grp["code"])
+        page.wait_for_selector(".lecture")
+        check(page.locator(".tabbar .tab").count() == 3, "у студента 3 вкладки (лекции, книги, профиль)")
+        page.get_by_role("link", name="Книги").click()
+        page.wait_for_selector(".book-card")
+        check(page.locator(".book-card").count() == 2, "студент видит 2 готовые книги, черновик скрыт")
+        check("Черновик" not in page.locator(".content").inner_text(), "черновика без файла в списке нет")
+        check(page.locator(".chip").count() == 3, "кнопки разделов: «Все» и две дисциплины")
+        check(page.get_by_role("link", name="Добавить книгу").count() == 0, "студенту кнопки добавления нет")
+        page.screenshot(path=str(SHOTS / "07-library.png"))
+        page.fill("input[type=search]", "ОПЕРАЦИОН")
+        check(page.locator(".book-card").count() == 1, "поиск по названию без учёта регистра")
+        page.fill("input[type=search]", "шаньгин")
+        check(page.locator(".book-card").count() == 2, "поиск по автору")
+        page.fill("input[type=search]", "")
+        page.locator(".chip", has_text="МДК.02").click()
+        check(page.locator(".book-card").count() == 1, "фильтр по дисциплине")
+        page.locator(".chip", has_text="Все").click()
+
+        # синхронизация: преподаватель добавляет книгу с другого устройства
+        nb = add_book(title="Сети и телекоммуникации", category="МДК.03 Сети", link="https://example.org/net")
+        for _ in range(40):
+            if page.locator(".book-card").count() == 3:
+                break
+            time.sleep(0.2)
+        check(page.locator(".book-card").count() == 3, "новая книга появилась в каталоге без перезагрузки")
+        check("Сети и телекоммуникации" in page.locator("#toast").inner_text(), "студент получил уведомление о новой книге")
+        teacher.req("POST", "/api/books/%d/file" % b_draft["id"], raw=PDF, headers={"X-Filename": _q("Черновик.pdf")})
+        for _ in range(40):
+            if page.locator(".book-card").count() == 4:
+                break
+            time.sleep(0.2)
+        check(page.locator(".book-card").count() == 4, "книга, у которой появился файл, стала видна студенту")
+        teacher.req("DELETE", "/api/books/%d" % nb["id"])
+        for _ in range(40):
+            if page.locator(".book-card").count() == 3:
+                break
+            time.sleep(0.2)
+        check(page.locator(".book-card").count() == 3, "удалённая книга исчезла из списка сама")
+
+        page.locator(".book-card", has_text="Основы информационной").click()
+        page.wait_for_selector(".book-head")
+        check(page.get_by_role("link", name="Читать").get_attribute("href") == "/files/book/%d" % b_pdf["id"], "кнопка «Читать» ведёт на файл книги")
+        check(page.get_by_role("link", name="Скачать").get_attribute("href").endswith("?download=1"), "есть кнопка «Скачать»")
+        check("Свободная лицензия" in page.locator(".content").inner_text(), "показан источник и основание размещения")
+        check(page.get_by_role("link", name="Изменить").count() == 0, "студент не видит «Изменить»")
+        page.screenshot(path=str(SHOTS / "08-book.png"))
+        resp = page.request.get(base + "/files/book/%d" % b_pdf["id"])
+        check(resp.status == 200 and resp.body().startswith(b"%PDF"), "файл книги открывается у вошедшего студента")
+        page.get_by_role("link", name="Назад").click() if page.get_by_role("link", name="Назад").count() else page.locator("button[aria-label=Назад]").click()
+        page.wait_for_selector(".book-card")
+        check(page.locator("input[type=search]").input_value() == "", "после возврата список библиотеки на месте")
+        link_card = page.locator(".book-card", has_text="Операционные")
+        link_card.click()
+        page.wait_for_selector(".book-head")
+        ext = page.get_by_role("link", name="Открыть на example.org")
+        check(ext.count() == 1 and ext.get_attribute("rel") == "noopener noreferrer" and ext.get_attribute("href") == "https://example.org/os",
+              "книга по ссылке: безопасная внешняя ссылка")
+        ctx.close()
+        anon = ctx = browser.new_context(viewport={"width": 390, "height": 844})
+        resp = ctx.request.get(base + "/files/book/%d" % b_pdf["id"])
+        check(resp.status == 401, "без входа файл книги не отдаётся")
+        ctx.close()
+
+        print("== библиотека: преподаватель добавляет книгу через форму")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        ctx.add_cookies([{"name": "sid", "value": teacher.cookie, "url": base}])
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base + "/#/library")
+        page.wait_for_selector(".book-card")
+        check(page.locator(".book-card .badge.off", has_text="нет файла").count() == 0, "у готовых книг нет пометки «нет файла»")
+        page.get_by_role("link", name="Добавить книгу").click()
+        page.wait_for_selector("form input[type=text]")
+        page.screenshot(path=str(SHOTS / "09-book-form.png"))
+        page.get_by_role("button", name="Добавить в библиотеку").click()
+        page.wait_for_selector(".error:not([hidden])")
+        check("название" in page.locator(".error").inner_text().lower(), "пустую форму не отправить: подсказка про название")
+        inputs = page.locator("form input[type=text]")
+        inputs.nth(0).fill("Компьютерные сети")
+        inputs.nth(2).fill("МДК.03 Сети")
+        page.locator("form input[type=file]").set_input_files({"name": "Сети.pdf", "mimeType": "application/pdf", "buffer": PDF})
+        check("Сети.pdf" in page.locator(".file-row").inner_text(), "выбранный файл показан в форме")
+        page.get_by_role("button", name="Добавить в библиотеку").click()
+        page.wait_for_selector(".book-head")
+        check(page.get_by_role("link", name="Читать").count() == 1, "книга добавлена, файл загружен: есть «Читать»")
+        check(page.get_by_role("link", name="Изменить").count() == 1, "автор видит «Изменить»")
+        page.get_by_role("link", name="Изменить").click()
+        page.wait_for_selector("form input[type=text]")
+        check(page.locator("form input[type=text]").nth(0).input_value() == "Компьютерные сети", "форма правки заполнена")
+        ctx.close()
+
+
+        print("== библиотека: массовая загрузка")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        ctx.add_cookies([{"name": "sid", "value": teacher.cookie, "url": base}])
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base + "/#/library")
+        page.wait_for_selector(".book-card")
+        page.get_by_role("link", name="Загрузить несколько").click()
+        page.wait_for_selector(".import-row, input[type=file]", state="attached")
+        page.locator("input[type=file]").set_input_files([
+            {"name": "Основы_ИБ_2023.pdf", "mimeType": "application/pdf", "buffer": PDF},
+            {"name": "Сети.djvu", "mimeType": "image/vnd.djvu", "buffer": DJVU},
+            {"name": "Подделка.pdf", "mimeType": "application/pdf", "buffer": "это совсем не PDF".encode("utf-8") * 5},
+            {"name": "вирус.exe", "mimeType": "application/octet-stream", "buffer": b"MZ" + bytes(50)},
+        ])
+        page.wait_for_selector(".import-row")
+        check(page.locator(".import-row").count() == 3, "в списке 3 файла, .exe отклонён сразу")
+        check("вирус.exe" in page.locator(".error").inner_text(), "про отклонённый файл сказано")
+        titles = [page.locator(".import-row input").nth(i).input_value() for i in range(3)]
+        check(titles[:2] == ["Основы ИБ 2023", "Сети"], "названия взяты из имён файлов: %s" % titles)
+        page.screenshot(path=str(SHOTS / "11-book-import.png"))
+        page.get_by_role("button", name="Загрузить: 3").click()
+        page.wait_for_selector(".error:not([hidden]):has-text('категори'), .error:not([hidden]):has-text('дисциплин')")
+        check(page.locator(".import-row").count() == 3, "без дисциплины загрузка не начинается")
+        page.locator("input[list=import-cats]").fill("МДК.04 Импорт")
+        page.get_by_role("button", name="Загрузить: 3").click()
+        page.wait_for_selector(".error:not([hidden]):has-text('не удалось')", timeout=15000)
+        check("Загружено: 2, не удалось: 1" in page.locator(".error").inner_text(), "итог: 2 загружены, 1 нет")
+        check(page.locator(".import-row", has_text="Подделка").inner_text().count("Ошибка") == 1, "у неудачной книги написана причина")
+        check(page.locator(".import-row", has_text="Готово").count() == 2, "две книги помечены «Готово»")
+        page.screenshot(path=str(SHOTS / "12-book-import-result.png"))
+        page.locator(".import-row", has_text="Подделка").get_by_role("button", name="Убрать из списка").click()
+        check(page.get_by_role("button", name="Загрузить").is_disabled(), "после удаления неудачной строки загружать нечего")
+        got = teacher.get("/api/books?category=" + _q("МДК.04 Импорт"))["books"]
+        by = {b["title"]: b for b in got}
+        check(set(by) == {"Основы ИБ 2023", "Сети", "Подделка"}, "в каталоге: %s" % sorted(by))
+        check(by["Сети"]["file"]["ext"] == "djvu" and by["Основы ИБ 2023"]["file"]["ext"] == "pdf", "файлы прикреплены с нужными форматами")
+        check(by["Подделка"]["file"] is None, "у неудачной книги файла нет")
+        stud = Client(srv.port)
+        stud.post("/api/login/student", {"code": grp["code"]})
+        seen = [b["title"] for b in stud.get("/api/books?category=" + _q("МДК.04 Импорт"))["books"]]
+        check(sorted(seen) == sorted(["Сети", "Основы ИБ 2023"]), "студент видит только книги с файлами: %s" % seen)
+        ctx.close()
+
+        print("== библиотека: вкладки администратора и узкий экран")
+        ctx = browser.new_context(viewport={"width": 360, "height": 740}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        ctx.add_cookies([{"name": "sid", "value": admin.cookie, "url": base}])
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base + "/#/library")
+        page.wait_for_selector(".book-card")
+        tabs = page.locator(".tabbar .tab")
+        check(tabs.count() == 5, "у администратора 5 вкладок")
+        clipped = [tabs.nth(i).inner_text() for i in range(tabs.count())
+                   if tabs.nth(i).evaluate("e => e.scrollWidth > e.clientWidth + 1")]
+        check(not clipped, "подписи вкладок помещаются на экране 360 px: %s" % clipped)
+        page.screenshot(path=str(SHOTS / "10-admin-tabs.png"))
+        for url in ("/#/library", "/#/book/%d" % b_pdf["id"], "/#/book/new"):
+            page.goto(base + url)
+            page.wait_for_timeout(500)
+            check(page.evaluate("document.documentElement.scrollWidth") <= 360, "%s: нет горизонтальной прокрутки" % url)
+
+        xss = add_book(title="<img src=x onerror=window.__xss=1>", authors="<script>window.__xss=2</script>",
+                       category="<b>жирный</b>", description="<svg onload=window.__xss=3>", link="https://example.org/<i>")
+        for url in ("/#/library", "/#/book/%d" % xss["id"], "/#/book/edit/%d" % xss["id"]):
+            page.goto(base + url)
+            page.reload()
+            page.wait_for_timeout(700)
+            check(page.evaluate("window.__xss === undefined"), "%s: вредный код из полей книги не выполнился" % url)
+            check(page.locator("img[src=x], .content script, .content svg[onload], .content b").count() == 0, "%s: разметка из полей не попала в страницу" % url)
+        page.goto(base + "/#/library")
+        page.wait_for_selector(".book-card")
+        check("<img src=x" in page.locator(".content").inner_text(), "вредное название показано как обычный текст")
+        ctx.close()
+
+        print("== преподаватель")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.get_by_role("tab", name="Преподаватель").click()
+        page.wait_for_selector(".key-input")
+        page.locator(".key-input").click()
+        page.keyboard.type(tr["key"])
+        page.get_by_role("button", name="Войти").click()
+        page.wait_for_selector(".lecture")
+        check(page.locator(".tabbar .tab").count() == 4, "у преподавателя 4 вкладки (лекции, книги, добавить, профиль)")
+        page.screenshot(path=str(SHOTS / "06-teacher.png"))
+        ctx.close()
+
+        check(not errors, "в консоли браузера нет ошибок и нарушений CSP: %s" % errors)
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()

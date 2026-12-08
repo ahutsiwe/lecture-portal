@@ -1,0 +1,51 @@
+# Запуск: docker compose up -d --build   (подробности — docs/DEPLOY.md)
+# Настройки берутся из файла .env рядом с этим файлом (образец — .env.example).
+services:
+  portal:
+    build: .
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      DATA_DIR: /data
+      SECURE_COOKIES: "1"   # сайт открывается только по HTTPS (его обеспечивает Caddy)
+      TRUST_PROXY: "1"      # перед сервером стоит Caddy: настоящий адрес посетителя берём из X-Forwarded-For
+      PORTAL_TITLE: ${PORTAL_TITLE:-Библиотека лекций}
+      ORG_NAME: ${ORG_NAME:-Раменский дорожно-строительный техникум}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+      SYNC_INTERVAL: ${SYNC_INTERVAL:-30}
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:-}
+    volumes:
+      - ./data:/data        # база, загруженные файлы, приложение для Android и резервные копии
+    expose:
+      - "8080"              # наружу порт НЕ публикуется: к серверу ходит только Caddy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      portal:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?Укажите DOMAIN в файле .env, например DOMAIN=lectures.example.ru}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data     # сертификаты — не терять, иначе их придётся выпускать заново
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

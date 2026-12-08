@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- app_name задаётся в build.gradle (параметр APP_NAME) -->
+    <string name="download_started">Файл скачивается…</string>
+    <string name="download_failed">Не удалось скачать файл</string>
+    <string name="no_viewer">Не нашлось приложения, чтобы открыть этот файл. Он сохранён в загрузках.</string>
+    <string name="no_picker">Не удалось открыть выбор файла</string>
+</resources>

@@ -1,0 +1,16 @@
+.git
+.github
+android
+docs
+tests
+deploy
+data
+backups
+.env
+*.bat
+*.md
+*.keystore
+*.jks
+secrets.txt
+__pycache__
+*.pyc

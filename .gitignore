@@ -1,0 +1,18 @@
+data/
+backups/
+.env
+__pycache__/
+*.pyc
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.keystore
+*.jks
+keystore.properties
+secrets.txt
+
+# снимки экрана из браузерной проверки
+tests/ui-shots/

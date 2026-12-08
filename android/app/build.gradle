@@ -1,0 +1,81 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Параметры сборки задаются ключом -PИМЯ=значение или переменной окружения (так делает облачная сборка).
+def setting = { String name, String fallback ->
+    String v = (project.findProperty(name) ?: System.getenv(name)) as String
+    return (v == null || v.trim().isEmpty()) ? fallback : v.trim()
+}
+
+// Адрес сайта с лекциями. Попадает в код приложения, поэтому проверяем, что в нём нет ничего лишнего.
+def serverUrl = setting('SERVER_URL', 'https://lectures.example.ru').replaceAll('/+$', '')
+if (!(serverUrl ==~ /^https?:\/\/[A-Za-z0-9.\-]+(:\d+)?$/)) {
+    throw new GradleException("SERVER_URL должен быть вида https://lectures.example.ru (без пути и пробелов), сейчас: " + serverUrl)
+}
+def serverHost = new URI(serverUrl).host
+
+def appName = setting('APP_NAME', 'Лекции')
+if (!(appName ==~ /^[\p{L}\p{N} ._-]{1,30}$/)) {
+    throw new GradleException("APP_NAME: только буквы, цифры, пробел, точка, дефис и подчёркивание, до 30 символов")
+}
+
+def versionCodeText = setting('VERSION_CODE', '1')
+if (!(versionCodeText ==~ /^[0-9]{1,9}$/)) {
+    throw new GradleException("VERSION_CODE должен быть целым числом, сейчас: " + versionCodeText)
+}
+def versionCodeValue = versionCodeText.toInteger()
+def keystorePath = setting('KEYSTORE_PATH', '')
+
+android {
+    namespace 'app.lecturelibrary'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId setting('APP_ID', 'app.lecturelibrary')
+        minSdk 24
+        targetSdk 34
+        versionCode versionCodeValue
+        versionName setting('VERSION_NAME', '1.0.0')
+
+        buildConfigField 'String', 'SERVER_URL', '"' + serverUrl + '"'
+        buildConfigField 'int', 'APP_VERSION', versionCodeValue.toString()
+        manifestPlaceholders = [serverHost: serverHost]
+        resValue 'string', 'app_name', appName
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePath) {
+                storeFile new File(keystorePath)
+                storePassword setting('KEYSTORE_PASSWORD', '')
+                keyAlias setting('KEY_ALIAS', 'lectures')
+                keyPassword setting('KEY_PASSWORD', setting('KEYSTORE_PASSWORD', ''))
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Без ключа подписи собирается пробная версия (debug-ключ): годится для проверки, но не для обновлений.
+            signingConfig keystorePath ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        // Проверяем release-сборку lint'ом, но не роняем её из-за предупреждений:
+        // первая проверка — по отчёту, а не по падению сборки.
+        checkReleaseBuilds true
+        abortOnError false
+    }
+}
