@@ -114,6 +114,9 @@ function handleErr(e) {
 function fmtDate(ts) {
   return new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 }
+function fmtDateTime(ts) {
+  return new Date(ts * 1000).toLocaleString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
 function fmtSize(n) {
   if (n < 1024) return n + ' Б';
   if (n < 1048576) return Math.round(n / 1024) + ' КБ';
@@ -1146,14 +1149,15 @@ async function viewAdmin() {
   function paintSeg() {
     seg.replaceChildren(
       h('button', { class: tab === 'groups' ? 'active' : '', onclick: () => { tab = 'groups'; paint(); } }, icon('users'), 'Группы'),
-      h('button', { class: tab === 'users' ? 'active' : '', onclick: () => { tab = 'users'; paint(); } }, icon('school'), 'Преподаватели'));
+      h('button', { class: tab === 'users' ? 'active' : '', onclick: () => { tab = 'users'; paint(); } }, icon('school'), 'Преподаватели'),
+      h('button', { class: tab === 'audit' ? 'active' : '', onclick: () => { tab = 'audit'; paint(); } }, icon('list'), 'Журнал'));
   }
 
   async function paint() {
     paintSeg();
     body.replaceChildren(h('div', { class: 'loading' }, 'Загрузка…'));
     try {
-      body.replaceChildren(...(tab === 'groups' ? await groupsPanel() : await usersPanel()));
+      body.replaceChildren(...(tab === 'groups' ? await groupsPanel() : tab === 'users' ? await usersPanel() : await auditPanel()));
     } catch (e) { handleErr(e); }
   }
 
@@ -1216,6 +1220,18 @@ async function viewAdmin() {
         } }, u.active ? 'Отключить' : 'Включить'))))
       : h('div', { class: 'empty' }, 'Преподавателей пока нет. Добавьте первого выше.'));
     return [seg, form, list];
+  }
+
+  async function auditPanel() {
+    const { entries } = await api('GET', '/api/admin/audit?limit=200');
+    const actorRole = r => r === 'admin' ? 'администратор' : r === 'teacher' ? 'преподаватель' : 'система';
+    const list = h('div', { class: 'card' }, entries.length ? entries.map(e => h('div', { class: 'item' },
+      h('div', { class: 'grow' },
+        h('div', { class: 't' }, e.details),
+        h('div', { class: 'meta' }, (e.actor.name || '—') + ' · ' + actorRole(e.actor.role) + ' · ' + fmtDateTime(e.created_at)))))
+      : h('div', { class: 'empty' }, 'Записей пока нет. Здесь появятся действия: выпуск ключей и кодов, удаление лекций и книг и другие.'));
+    return [seg, h('div', { class: 'card stack' }, h('h2', { class: 'h2' }, 'Журнал действий'),
+      h('div', { class: 'hint' }, 'Показаны последние 200 действий, новые сверху. Сами ключи, коды групп и пароли в журнал не записываются — только факт действия.')), list];
   }
 
   paint();
