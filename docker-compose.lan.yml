@@ -9,8 +9,8 @@ services:
       HOST: 0.0.0.0
       PORT: "8080"
       DATA_DIR: /data
-      SECURE_COOKIES: "0"   # локальная сеть без HTTPS
-      TRUST_PROXY: "0"
+      SECURE_COOKIES: ${SECURE_COOKIES:-0}   # 1 — когда сайт открыт по HTTPS (домен/Cloudflare)
+      TRUST_PROXY: ${TRUST_PROXY:-0}         # 1 — когда перед сервером стоит прокси (Cloudflare/Caddy)
       PORTAL_TITLE: ${PORTAL_TITLE:-Библиотека лекций}
       ORG_NAME: ${ORG_NAME:-Раменский дорожно-строительный техникум}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
