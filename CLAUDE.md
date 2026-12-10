@@ -10,11 +10,12 @@
 
 ```
 python3 server.py --demo                         # запуск с демо-данными, http://localhost:8080
-python3 server.py --reset-admin                  # новый временный пароль администратору
+python3 server.py --reset-admin                  # новый временный пароль администратору (пишется в data/credentials.txt)
+python3 server.py --rotate-integration-key       # перевыпустить ключ служебного API (пишется в data/credentials.txt)
 python3 server.py --backup [папка] [--keep 14]   # резервная копия (база + файлы) в .tar.gz
 python3 server.py --import файл.json             # массовый импорт групп, преподавателей и лекций из JSON (см. import-example.json)
 python3 import_groups.py / import_teachers.py    # группы / преподаватели из groups-schedule.txt / teachers-schedule.txt
-python3 -m unittest discover -s tests            # 55 автотестов API (52 в test_api.py + 3 в test_import.py), ~12 секунд
+python3 -m unittest discover -s tests            # 63 автотеста (54 в test_api.py, 3 в test_import.py, 6 в test_first_run.py), ~30 секунд
 python3 tests/ui_check.py                        # 80 проверок в браузере (нужен Playwright + chromium), ~2 минуты
 docker compose up -d --build                     # боевой запуск (см. docs/DEPLOY.md)
 ```
@@ -30,7 +31,7 @@ docker compose up -d --build                     # боевой запуск (с
 | Приложение для Android | `android/` (WebView-оболочка, Gradle; ни одной внешней библиотеки) |
 | Облачная сборка APK | `.github/workflows/android.yml` |
 | Docker, Caddy, выкладка APK | `Dockerfile`, `docker-compose.yml`, `deploy/` |
-| Тесты | `tests/test_api.py`, `tests/ui_check.py` |
+| Тесты | `tests/test_api.py`, `tests/test_import.py`, `tests/test_first_run.py`, `tests/ui_check.py` |
 
 Данные (`data/`: `portal.db`, `uploads/`, `app/`, `backups/`) — не в репозитории, не удалять и не перезаписывать.
 
@@ -59,9 +60,9 @@ docker compose up -d --build                     # боевой запуск (с
 
 Стиль: интерфейс и сообщения об ошибках — по-русски, короткими понятными фразами; ошибки API — JSON `{"error": "...", "code": "..."}`. Комментарии в коде — по-русски, о том, **зачем**, а не что.
 
-## Что не проверено (на 30.11.2026)
+## Что не проверено
 
-- Приложение для Android **ни разу не собиралось и не запускалось**: в среде разработки нет Android SDK. Код проверен компиляцией против заглушек Android API, скрипты сборки — разбором синтаксиса. Первая сборка и проверка на телефоне — по чек-листу в `android/README.md`.
+- Приложение для Android **собирается локально** (SDK `D:\Android\Sdk`, Microsoft OpenJDK 17), но **на реальном телефоне не запускалось**, облачная сборка GitHub Actions тоже не запускалась. Первая установка и проверка на телефоне — по чек-листу в `android/README.md`.
 - Docker-образ, `docker-compose.yml`, Caddy и выпуск сертификата не запускались (нет Docker-демона). Конфигурация проверена только командой `docker compose config`.
 - Реальные устройства (iPhone, Android), воспроизведение RuTube/VK/YouTube, нагрузка, загрузка больших файлов по мобильной сети.
 - Боты MAX и Telegram не начаты: ждут решения о том, кто регистрирует профиль (`docs/PROJECT.md`, раздел 9).

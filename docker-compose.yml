@@ -33,8 +33,7 @@ services:
     image: caddy:2
     restart: unless-stopped
     depends_on:
-      portal:
-        condition: service_healthy
+      - portal              # Caddy сам повторит запрос, если сервер ещё поднимается
     environment:
       DOMAIN: ${DOMAIN:?Укажите DOMAIN в файле .env, например DOMAIN=lectures.example.ru}
     ports:

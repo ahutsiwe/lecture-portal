@@ -35,15 +35,20 @@ keytool -genkeypair -keystore release.keystore -storetype PKCS12 -alias lectures
 ## Способ Б. Сборка на своём компьютере
 
 1. Установите [Android Studio](https://developer.android.com/studio) и откройте в нём папку `android`. Дождитесь, пока он скачает SDK.
-2. Пробная версия (подписана временным ключом, для обновлений не годится), в терминале внутри папки `android`:
-   - Windows: `gradlew.bat assembleRelease -PSERVER_URL=https://lectures.example.ru`
+2. Пробная версия (подписана временным ключом, для обновлений не годится), в терминале внутри папки `android`:   - Windows: `gradlew.bat assembleRelease -PSERVER_URL=https://lectures.example.ru`
    - Linux / macOS: `./gradlew assembleRelease -PSERVER_URL=https://lectures.example.ru`
 3. Версия для раздачи — добавьте ключ: `-PKEYSTORE_PATH=C:\путь\release.keystore -PKEYSTORE_PASSWORD=… -PKEY_ALIAS=lectures` и номер версии `-PVERSION_CODE=2 -PVERSION_NAME=1.0.2` (каждая следующая сборка — номер больше).
 4. Готовый файл: `app/build/outputs/apk/release/app-release.apk`. Переименуйте в `lecture-portal.apk` и создайте рядом `version.json` вида `{"version_code": 2, "version_name": "1.0.2"}`.
 
+**Важно:** в `data/app/` кладите только сборку из шага 3, подписанную постоянным ключом. Пробную сборку из шага 2 (временная подпись) раздавать нельзя: поставившие её больше не смогут обновиться нормальной, пока не удалят приложение. Выложить сборку с номером не выше уже установленной тоже нельзя — Android откажется её ставить.
+
+**Если сборка падает с `Unsupported class file major version 69`** — Gradle 8.9 взял слишком новую Java (свежая Android Studio поставляется с Java 25). Нужен JDK 17: в Windows `set JAVA_HOME=C:\Program Files\Microsoft\jdk-17.0.21.103-hotspot`, в Linux/macOS `export JAVA_HOME=/путь/к/jdk-17`.
+
 Все параметры сборки: `SERVER_URL`, `APP_NAME` (подпись под значком, по умолчанию «Лекции»), `APP_ID` (идентификатор приложения, по умолчанию `app.lecturelibrary`; менять только до первой раздачи), `VERSION_CODE`, `VERSION_NAME`, `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Их можно задать и переменными окружения.
 
-**Проверка с эмулятором.** Запустите сервер на компьютере (`python3 server.py --demo`), соберите с `-PSERVER_URL=http://10.0.2.2:8080` и запустите в эмуляторе Android Studio: `10.0.2.2` — это ваш компьютер, и для него (только для него) приложение разрешает обычный `http`.
+**Проверка с эмулятором.** Запустите сервер на компьютере (`python3 server.py --demo`), соберите с `-PSERVER_URL=http://10.0.2.2:8080` и запустите в эмуляторе Android Studio: `10.0.2.2` — это ваш компьютер, и для него (только для него) приложение разрешает обычный `http`. Для любого другого адреса сборка с `http://` теперь сразу остановится с ошибкой: на телефоне она всё равно не заработает.
+
+Файл `android/local.properties` (путь к Android SDK) — личный, он в `.gitignore`. При переносе проекта на другой компьютер его не копируйте: Android Studio создаст свой.
 
 ## Другой путь: без своей сборки
 

@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import sys
 import tarfile
@@ -497,6 +498,28 @@ def fmt_wait(sec: int) -> str:
     return "%d мин." % max(1, math.ceil(sec / 60))
 
 
+def lan_addresses() -> list:
+    """Адреса, по которым компьютер виден в локальной сети. Нужны, чтобы подсказать телефону вход по Wi-Fi."""
+    ips: list = []
+    try:
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("8.8.8.8", 80))  # пакеты не отправляются: так система выбирает исходящий адрес
+            ips.append(probe.getsockname()[0])
+        finally:
+            probe.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith("127.") and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
 def can_view_lecture(conn, ctx, lec) -> bool:
     if ctx["role"] == "admin":
         return True
@@ -606,8 +629,12 @@ def config(h):
     }
 
 
+_apk_warning_shown = False
+
+
 def app_info() -> dict:
     """Что известно о приложении для Android: есть ли файл на сервере и какая у него версия."""
+    global _apk_warning_shown
     apk = APP_DIR / APK_NAME
     if not apk.is_file():
         return {"android": {"available": False}}
@@ -622,6 +649,10 @@ def app_info() -> dict:
             info["version_name"] = name[:32]
     except (OSError, ValueError, AttributeError):
         pass
+    if info["version_code"] == 0 and not _apk_warning_shown:
+        _apk_warning_shown = True
+        sys.stderr.write("Внимание: %s лежит без файла version.json (или он испорчен). "
+                         "Приложение раздаётся, но баннер обновления не появится ни у кого.\n" % apk)
     return {"android": info}
 
 
@@ -1387,6 +1418,19 @@ def update_user(h, uid):
     return {"user": user_json(u)}
 
 
+@route("POST", r"/api/admin/integration-key", auth="admin")
+def rotate_integration_key_endpoint(h):
+    """Перевыпуск ключа из админки: если админ вошёл в браузере, ему не нужен доступ к консоли сервера."""
+    key = secrets.token_urlsafe(24)
+    with db() as conn:
+        cur = conn.execute("UPDATE settings SET value=? WHERE key='api_key_hash'", (sha(key),))
+        if not cur.rowcount:
+            conn.execute("INSERT INTO settings VALUES ('api_key_hash', ?)", (sha(key),))
+    write_credentials_file(["Ключ интеграции перевыпущен из админки %s:" % time.strftime("%d.%m.%Y %H:%M"),
+                            "  %s" % key])
+    return {"api_key": key}
+
+
 # ----- интеграция с расписанием ----------------------------------------
 @route("GET", r"/api/integration/lectures", auth="apikey")
 def integration_lectures(h):
@@ -1736,20 +1780,27 @@ def bootstrap(demo: bool) -> None:
             tid = conn.execute(
                 "INSERT INTO users (full_name, role, access_key, must_change, active, created_at) VALUES (?,?,?,0,1,?)",
                 ("Иванова А.П.", "teacher", tkey, t)).lastrowid
+            # Демо-лекции: две со ссылкой на видео (сторонние учебные ролики RuTube) и одна с конспектом.
+            # Нужны, чтобы на показе работали и встроенный плеер, и выдача файлов.
             demo_lectures = [
                 ("Реляционная модель данных", "МДК.01.02 Базы данных",
                  "Таблицы, ключи, связи. Нормальные формы: от первой до третьей, на примерах.\n"
-                 "К следующему занятию — повторить первичные и внешние ключи.", True),
+                 "К следующему занятию — повторить первичные и внешние ключи.", True,
+                 "https://rutube.ru/video/203f500e5b84f24c77fbdc18227cf6f5/"),
                 ("Сложность алгоритмов и сортировки", "Основы алгоритмизации",
-                 "O-нотация, сравнение пузырьковой сортировки и быстрой сортировки. Разбор задач из практикума.", False),
+                 "O-нотация, сравнение пузырьковой сортировки и быстрой сортировки. Разбор задач из практикума.", False,
+                 None),
                 ("Введение в SQL: SELECT и JOIN", "МДК.01.02 Базы данных",
-                 "Выборка данных, условия, объединение таблиц. Файл с примерами запросов — в приложении.", False),
+                 "Выборка данных, условия, объединение таблиц. Файл с примерами запросов — в приложении.", False,
+                 "https://rutube.ru/video/6e823e80b1a7bd4dea301b9dbfd340a7/"),
             ]
-            for i, (title, subject, desc, with_pdf) in enumerate(demo_lectures):
+            for i, (title, subject, desc, with_pdf, video_url) in enumerate(demo_lectures):
+                provider, ref, extra, canon = parse_video_url(video_url) if video_url else (None, None, None, None)
                 cur = conn.execute(
-                    "INSERT INTO lectures (title, subject, description, teacher_id, created_at, updated_at) VALUES (?,?,?,?,?,?)",
-                    (title, subject, desc, tid, t - i * 86400, t - i * 86400))
-                for g in gid.values() if i == 0 else [gid["383 ИБ"]]:
+                    "INSERT INTO lectures (title, subject, description, teacher_id, video_provider, video_ref,"
+                    " video_extra, video_url, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (title, subject, desc, tid, provider, ref, extra, canon, t - i * 86400, t - i * 86400))
+                for g in gid.values():  # демо-лекции видят обе группы: так показ не зависит от кода входа
                     conn.execute("INSERT INTO lecture_groups VALUES (?,?)", (cur.lastrowid, g))
                 if with_pdf:
                     data = tiny_pdf("Demo lecture notes")
@@ -1775,10 +1826,16 @@ def bootstrap(demo: bool) -> None:
                       "  код группы 383 ИБ: %s" % codes["383 ИБ"], "  код группы 381 П:  %s" % codes["381 П"],
                       "  преподаватель Иванова А.П.: ключ %s" % fmt_key(tkey)]
     if lines:
-        print("=" * 64)
-        print("\n".join(lines))
-        print("Эти данные показываются один раз — сохраните их.")
-        print("=" * 64)
+        # Пароль администратора и ключ интеграции хранятся только как хэши: показать их ещё раз неоткуда.
+        # Поэтому первые доступы сразу пишем в файл, а не только в консоль.
+        write_credentials_file(["Первые доступы %s:" % time.strftime("%d.%m.%Y %H:%M")] + lines)
+        print("=" * 64, flush=True)
+        print("\n".join(lines), flush=True)
+        print("Сохранено в %s — не теряйте этот файл." % CREDENTIALS_FILE, flush=True)
+        print("Забыли пароль администратора: запустите server.py --reset-admin", flush=True)
+        print("Потеряли ключ интеграции: запустите server.py --rotate-integration-key", flush=True)
+        print("=" * 64, flush=True)
+
 
 
 def backup(dest: Path, keep: int) -> None:
@@ -1811,11 +1868,12 @@ def backup(dest: Path, keep: int) -> None:
                 root = DATA_DIR / folder
                 if not root.is_dir():
                     continue
-                for p in sorted(root.iterdir()):
+                for p in sorted(root.rglob("*")):
                     if not p.is_file() or p.name.endswith(".part"):
                         continue
                     try:
-                        tar.add(str(p), arcname="%s/%s" % (folder, p.name))
+                        # Путь внутри архива повторяет раскладку data/uploads и data/app, включая подпапки.
+                        tar.add(str(p), arcname="%s/%s" % (folder, p.relative_to(root).as_posix()))
                         files += 1
                     except FileNotFoundError:  # лекцию удалили прямо во время копирования
                         pass
@@ -1983,10 +2041,28 @@ def reset_admin() -> None:
         pw = temp_password()
         conn.execute("UPDATE users SET pw_hash=?, must_change=1, active=1 WHERE id=?", (hash_password(pw), u["id"]))
         conn.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
-    print("Пароль администратора сброшен.")
-    print("  логин:  %s" % u["login"])
-    print("  пароль: %s" % pw)
-    print("При первом входе система попросит его сменить. Все прежние входы этого администратора закрыты.")
+    lines = ["Сброс пароля администратора %s:" % time.strftime("%d.%m.%Y %H:%M"),
+             "  логин:  %s" % u["login"], "  пароль: %s" % pw,
+             "  (пароль временный: при первом входе система попросит его сменить)"]
+    write_credentials_file(lines)
+    print("Пароль администратора сброшен.", flush=True)
+    print("\n".join(lines[1:]), flush=True)
+    print("Сохранено в %s" % CREDENTIALS_FILE, flush=True)
+    print("Все прежние входы этого администратора закрыты.", flush=True)
+
+
+def rotate_integration_key() -> None:
+    """Новый ключ служебного API. Нужен, если ключ потерян: в базе хранится только его хэш."""
+    key = secrets.token_urlsafe(24)
+    with db() as conn:
+        cur = conn.execute("UPDATE settings SET value=? WHERE key='api_key_hash'", (sha(key),))
+        if not cur.rowcount:
+            conn.execute("INSERT INTO settings VALUES ('api_key_hash', ?)", (sha(key),))
+    lines = ["Новый ключ интеграции %s (заголовок X-API-Key):" % time.strftime("%d.%m.%Y %H:%M"),
+             "  %s" % key, "  Прежний ключ больше не работает."]
+    write_credentials_file(lines)
+    print("\n".join(lines), flush=True)
+    print("Сохранено в %s" % CREDENTIALS_FILE, flush=True)
 
 
 def main():
@@ -1997,8 +2073,10 @@ def main():
         pass
     ap = argparse.ArgumentParser(description="Библиотека лекций — прототип")
     ap.add_argument("--demo", action="store_true", help="создать демо-группы, преподавателя и лекции (если база пустая)")
-    ap.add_argument("--reset-admin", action="store_true",
-                    help="задать администратору новый временный пароль и выйти (сервер не запускается)")
+    ap.add_argument("--reset-admin", "--reset-admin-password", dest="reset_admin", action="store_true",
+                    help="задать администратору новый временный пароль, записать его в data/credentials.txt и выйти")
+    ap.add_argument("--rotate-integration-key", action="store_true",
+                    help="перевыпустить ключ служебного API, записать его в data/credentials.txt и выйти")
     ap.add_argument("--backup", nargs="?", const="", metavar="ПАПКА",
                     help="сохранить резервную копию (база + файлы) в ПАПКУ (по умолчанию <данные>/backups) и выйти")
     ap.add_argument("--keep", type=int, default=14, help="сколько последних копий хранить при --backup (по умолчанию 14)")
@@ -2014,15 +2092,22 @@ def main():
     if args.reset_admin:
         reset_admin()
         return
+    if args.rotate_integration_key:
+        rotate_integration_key()
+        return
     if args.import_file:
         sys.exit(0 if import_data(args.import_file) is not None else 1)
     bootstrap(args.demo)
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     shown = "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host
-    print("Портал запущен: http://%s:%d   (остановить: Ctrl+C)" % (shown, args.port))
+    print("Портал запущен: http://%s:%d   (остановить: Ctrl+C)" % (shown, args.port), flush=True)
     if args.host == "0.0.0.0":
-        print("Доступен в локальной сети по адресу компьютера, порт %d" % args.port)
+        ips = lan_addresses()
+        for ip in ips:
+            print("Для телефона в той же Wi-Fi сети: http://%s:%d" % (ip, args.port), flush=True)
+        if not ips:
+            print("Доступен в локальной сети по адресу компьютера, порт %d" % args.port, flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

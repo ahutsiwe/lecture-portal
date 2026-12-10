@@ -7,7 +7,14 @@ const $net = document.getElementById('netbar');
 let me = null;
 let cfg = { title: 'Библиотека лекций', org: '', max_upload_mb: 200, allowed_extensions: [], book_extensions: ['.pdf'], max_files: 10, sync_interval: 30 };
 let navToken = 0;
+let loginMode = 'student';   // вкладка входа, на которой человек был в прошлый раз
+let formDirty = false;       // в открытой форме есть несохранённые изменения
+let currentHash = location.hash || '#/';
 const filters = { q: '', subject: '', bq: '', bcat: '' };
+
+function resetFilters() { filters.q = ''; filters.subject = ''; filters.bq = ''; filters.bcat = ''; }
+// «Ёлка» должна находиться по запросу «елка»: в русских названиях ё пишут через е и наоборот
+function normSearch(s) { return String(s).toLowerCase().replace(/ё/g, 'е'); }
 
 // Приложение для Android открывает эту же страницу и добавляет в User-Agent «LecturePortalApp/<номер версии>»
 const appMatch = /LecturePortalApp\/(\d+)/.exec(navigator.userAgent);
@@ -106,7 +113,7 @@ async function api(method, url, body) {
 }
 
 function handleErr(e) {
-  if (e && e.status === 401) { me = null; render(); return; }
+  if (e && e.status === 401) { me = null; showLogin('Сессия закончилась — войдите снова'); return; }
   if (e && e.code === 'password_change_required' && me) { me.must_change = true; render(); return; }
   toast((e && e.message) || 'Что-то пошло не так', true);
 }
@@ -147,6 +154,8 @@ function codeInputs(onComplete) {
   }));
   const value = () => boxes.map(b => b.value).join('');
   boxes.forEach((b, i) => {
+    // Тап по уже заполненной клетке выделяет цифру: новая введённая заменит её, без Backspace.
+    b.addEventListener('focus', () => b.select());
     b.addEventListener('input', () => {
       b.value = b.value.replace(/\D/g, '').slice(-1);
       if (b.value && i < 5) boxes[i + 1].focus();
@@ -242,14 +251,16 @@ function showOffline() {
 }
 
 function showLogin(message) {
-  let mode = 'student';
+  let mode = loginMode;
   listReload = null;
+  formDirty = false;
   const card = h('div', { class: 'card login-card' });
   const hint = installHint();
   $app.replaceChildren(h('div', { class: 'login-wrap' }, card, hint, appPromo(), updateNotice()));
   document.title = cfg.title;
 
   function paint(msg) {
+    loginMode = mode;
     const err = h('div', { class: 'error', role: 'alert', hidden: !msg }, msg || '');
     const showErr = t => { err.textContent = t; err.hidden = false; };
     const seg = h('div', { class: 'seg', role: 'tablist' },
@@ -287,8 +298,20 @@ function showLogin(message) {
         const raw = key.value;
         if (/[А-Яа-яЁё]/.test(raw)) { showErr('Переключите клавиатуру на английскую раскладку: ключ состоит из латинских букв и цифр'); layoutWarned = true; }
         else if (layoutWarned) { err.hidden = true; layoutWarned = false; }
+        const caret = key.selectionStart == null ? raw.length : key.selectionStart;
+        const digitsBefore = raw.slice(0, caret).replace(/[^A-Za-z0-9]/g, '').length;
         const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
-        key.value = clean.length > 4 ? clean.slice(0, 4) + '-' + clean.slice(4) : clean;
+        const formatted = clean.length > 4 ? clean.slice(0, 4) + '-' + clean.slice(4) : clean;
+        if (formatted === raw) return;   // ничего не поменяли — каретку не трогаем
+        key.value = formatted;
+        // Ставим каретку после того же числа введённых символов, иначе она прыгает в конец при правке середины.
+        let seen = 0, pos = 0;
+        for (let i = 0; i < formatted.length && seen < digitsBefore; i++) {
+          if (/[A-Z0-9]/.test(formatted[i])) seen++;
+          pos = i + 1;
+        }
+        if (seen < digitsBefore) pos = formatted.length;
+        try { key.setSelectionRange(pos, pos); } catch (e) { /* старые браузеры */ }
       });
       const form = h('form', { class: 'stack', onsubmit: async ev => {
         ev.preventDefault();
@@ -333,8 +356,9 @@ function showLogin(message) {
 }
 
 function afterLogin() {
-  if (location.hash && location.hash !== '#/') location.hash = '#/';
-  else render();
+  resetFilters();
+  // Если человеку прислали ссылку на лекцию или книгу, после входа он попадает туда, а не в общий список.
+  render();
 }
 
 function showForcedPassword() {
@@ -372,6 +396,8 @@ function showForcedPassword() {
 async function doLogout() {
   try { await api('POST', '/api/logout'); } catch (e) { /* уже вышли */ }
   me = null;
+  resetFilters();
+  loginMode = 'student';
   location.hash = '#/';
   render();
 }
@@ -488,17 +514,22 @@ async function viewLectures() {
 
   function paint() {
     seenSet = watched();
-    const q = filters.q.trim().toLowerCase();
+    const q = normSearch(filters.q.trim());
     const shown = lectures.filter(l =>
       (!filters.subject || l.subject === filters.subject) &&
-      (!q || (l.title + ' ' + l.subject + ' ' + l.teacher.name).toLowerCase().includes(q)));
+      (!q || normSearch(l.title + ' ' + l.subject + ' ' + l.teacher.name).includes(q)));
     fill(chips,
       h('button', { class: 'chip' + (!filters.subject ? ' active' : ''), onclick: () => { filters.subject = ''; paint(); } }, 'Все'),
       subjects.map(s => h('button', { class: 'chip' + (filters.subject === s ? ' active' : ''), onclick: () => { filters.subject = s; paint(); } }, s)));
     if (!shown.length) {
       list.replaceChildren(h('div', { class: 'empty' },
         h('div', { class: 'big' }, lectures.length ? 'Ничего не найдено' : (isStaff() ? 'Лекций пока нет' : 'Пока нет лекций для вашей группы')),
-        lectures.length ? 'Попробуйте изменить запрос или выбрать «Все».' : (isStaff() ? h('a', { class: 'btn btn-primary', href: '#/new' }, icon('plus'), 'Добавить лекцию') : 'Загляните позже — преподаватели добавят материалы.')));
+        lectures.length ? h('div', { class: 'stack' },
+          'Попробуйте изменить запрос или выбрать «Все».',
+          (filters.q || filters.subject) ? h('button', { class: 'btn', onclick: () => {
+            filters.q = ''; filters.subject = ''; search.value = ''; paint();
+          } }, icon('refresh'), 'Сбросить поиск и фильтр') : null)
+          : (isStaff() ? h('a', { class: 'btn btn-primary', href: '#/new' }, icon('plus'), 'Добавить лекцию') : 'Загляните позже — преподаватели добавят материалы.')));
       return;
     }
     fill(list, shown.map(l => lectureCard(l, seenSet.has(l.id))));
@@ -687,15 +718,16 @@ async function viewForm(params) {
     accept: cfg.allowed_extensions.join(',') });
   picker.addEventListener('change', () => {
     const room = cfg.max_files - (lec ? lec.files.length : 0) - pending.length;
-    let skipped = 0;
+    const reasons = [];
     for (const f of picker.files) {
       const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
-      if (!cfg.allowed_extensions.includes(ext)) { skipped++; showErr('Тип файла «' + f.name + '» не поддерживается'); continue; }
-      if (f.size > cfg.max_upload_mb * 1048576) { skipped++; showErr('Файл «' + f.name + '» больше ' + cfg.max_upload_mb + ' МБ'); continue; }
-      if (pending.length >= room) { showErr('Слишком много файлов: максимум ' + cfg.max_files + ' на лекцию'); break; }
+      if (!cfg.allowed_extensions.includes(ext)) { reasons.push(f.name + ' — тип не поддерживается'); continue; }
+      if (f.size > cfg.max_upload_mb * 1048576) { reasons.push(f.name + ' — больше ' + cfg.max_upload_mb + ' МБ'); continue; }
+      if (pending.length >= room) { reasons.push('остальные — сверх лимита ' + cfg.max_files + ' файлов'); break; }
       pending.push({ file: f });
     }
     picker.value = '';
+    if (reasons.length) showErr('Не добавлены: ' + reasons.join('; ')); else err.hidden = true;
     paintPending();
   });
 
@@ -714,11 +746,17 @@ async function viewForm(params) {
       else lid = (await api('POST', '/api/lectures', payload)).lecture.id;
     } catch (e) { submit.disabled = false; return showErr(e.message); }
     let failed = 0;
-    for (const p of pending) {
-      try { await uploadFile(lid, p.file, r => { if (p.bar) p.bar.style.width = Math.round(r * 100) + '%'; }); if (p.bar) p.bar.className = 'bar done'; }
-      catch (e) { failed++; if (p.bar) p.bar.className = 'bar fail'; showErr('«' + p.file.name + '»: ' + e.message); }
+    // Идём по копии списка и убираем удачные файлы: иначе при повторной отправке они загрузятся дважды.
+    for (const p of pending.slice()) {
+      try {
+        await uploadFile(lid, p.file, r => { if (p.bar) p.bar.style.width = Math.round(r * 100) + '%'; });
+        if (p.bar) p.bar.className = 'bar done';
+        const i = pending.indexOf(p);
+        if (i >= 0) pending.splice(i, 1);
+      } catch (e) { failed++; if (p.bar) p.bar.className = 'bar fail'; showErr('«' + p.file.name + '»: ' + e.message); }
     }
     submit.disabled = false;
+    formDirty = false;   // данные уже на сервере: уход со страницы не должен спрашивать подтверждение
     if (failed) { toast('Лекция сохранена, но не все файлы загрузились', true); if (!editId) location.hash = '#/edit/' + lid; return; }
     toast(editId ? 'Изменения сохранены' : 'Лекция опубликована');
     location.hash = '#/lecture/' + lid;
@@ -736,7 +774,7 @@ async function viewForm(params) {
       h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Добавить файлы'),
       h('div', { class: 'hint' }, 'PDF, презентации, документы, видео MP4/WebM. До ' + cfg.max_upload_mb + ' МБ каждый.')),
     err, submit);
-  return h('div', { class: 'card' }, form);
+  return h('div', { class: 'card' }, guardForm(form));
 }
 
 // ------------------------------------------------------------------ библиотека
@@ -784,10 +822,10 @@ async function viewLibrary() {
   const count = h('div', { class: 'hint' });
 
   function paint() {
-    const q = filters.bq.trim().toLowerCase();
+    const q = normSearch(filters.bq.trim());
     const shown = books
       .filter(b => (!filters.bcat || b.category === filters.bcat) &&
-        (!q || (b.title + ' ' + b.authors + ' ' + b.category + ' ' + b.publisher).toLowerCase().includes(q)))
+        (!q || normSearch(b.title + ' ' + b.authors + ' ' + b.category + ' ' + b.publisher).includes(q)))
       .sort((a, b) => a.title.localeCompare(b.title, 'ru'));
     fill(chips,
       h('button', { class: 'chip' + (!filters.bcat ? ' active' : ''), onclick: () => { filters.bcat = ''; paint(); } }, 'Все'),
@@ -796,7 +834,12 @@ async function viewLibrary() {
     if (!shown.length) {
       list.replaceChildren(h('div', { class: 'empty' },
         h('div', { class: 'big' }, books.length ? 'Ничего не найдено' : 'В библиотеке пока нет книг'),
-        books.length ? 'Попробуйте изменить запрос или выбрать «Все».' : (isStaff() ? 'Добавьте первый учебник кнопками выше.' : 'Загляните позже — преподаватели добавят учебники.')));
+        books.length ? h('div', { class: 'stack' },
+          'Попробуйте изменить запрос или выбрать «Все».',
+          (filters.bq || filters.bcat) ? h('button', { class: 'btn', onclick: () => {
+            filters.bq = ''; filters.bcat = ''; search.value = ''; paint();
+          } }, icon('refresh'), 'Сбросить поиск и раздел') : null)
+          : (isStaff() ? 'Добавьте первый учебник кнопками выше.' : 'Загляните позже — преподаватели добавят учебники.')));
       return;
     }
     fill(list, shown.map(bookCard));
@@ -956,12 +999,14 @@ async function viewBookForm(params) {
         await uploadTo('/api/books/' + bid + '/file', pending.file, r => { if (pending && pending.bar) pending.bar.style.width = Math.round(r * 100) + '%'; });
       } catch (e) {
         submit.disabled = false;
+        formDirty = false;
         toast('Книга сохранена, но файл не загрузился', true);
         if (!editId) location.hash = '#/book/edit/' + bid;
         return showErr('Файл: ' + e.message);
       }
     }
     submit.disabled = false;
+    formDirty = false;
     toast(editId ? 'Изменения сохранены' : 'Книга добавлена');
     location.hash = '#/book/' + bid;
   } },
@@ -985,7 +1030,7 @@ async function viewBookForm(params) {
       h('div', { class: 'hint' }, 'Откуда книга и почему её можно разместить: правообладатель, договор, свободная лицензия, общественное достояние.')),
     err, submit);
   category.setAttribute('list', 'book-cats');
-  return h('div', { class: 'card' }, form);
+  return h('div', { class: 'card' }, guardForm(form));
 }
 
 function titleFromFileName(name) {
@@ -1109,14 +1154,16 @@ async function viewProfile() {
       const err = h('div', { class: 'error', hidden: true });
       const oldPw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
       const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+      const n2 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
       const btn = h('button', { class: 'btn btn-block', type: 'submit' }, 'Сменить пароль');
       nodes.push(h('form', { class: 'card stack', onsubmit: async ev => {
         ev.preventDefault();
         err.hidden = true;
+        if (n1.value !== n2.value) { err.textContent = 'Новые пароли не совпадают'; err.hidden = false; return; }
         btn.disabled = true;
         try {
           await api('POST', '/api/password', { old: oldPw.value, new: n1.value });
-          oldPw.value = ''; n1.value = '';
+          oldPw.value = ''; n1.value = ''; n2.value = '';
           toast('Пароль изменён');
         } catch (e) { err.textContent = e.message; err.hidden = false; }
         btn.disabled = false;
@@ -1124,6 +1171,7 @@ async function viewProfile() {
         h('h2', { class: 'h2' }, 'Смена пароля'),
         h('div', { class: 'field' }, h('label', { class: 'label' }, 'Текущий пароль'), oldPw),
         h('div', { class: 'field' }, h('label', { class: 'label' }, 'Новый пароль (от 8 символов)'), n1),
+        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Повторите новый пароль'), n2),
         err, btn));
     }
   }
@@ -1149,12 +1197,21 @@ async function viewAdmin() {
       h('button', { class: tab === 'users' ? 'active' : '', onclick: () => { tab = 'users'; paint(); } }, icon('school'), 'Преподаватели'));
   }
 
+  let paintSeq = 0;   // ответ устаревшей вкладки не должен перерисовать текущую
   async function paint() {
     paintSeg();
+    const seq = ++paintSeq;
     body.replaceChildren(h('div', { class: 'loading' }, 'Загрузка…'));
     try {
-      body.replaceChildren(...(tab === 'groups' ? await groupsPanel() : await usersPanel()));
-    } catch (e) { handleErr(e); }
+      const nodes = tab === 'groups' ? await groupsPanel() : await usersPanel();
+      if (seq === paintSeq) body.replaceChildren(...nodes);
+    } catch (e) {
+      if (seq !== paintSeq) return;
+      if (e && e.status === 401) return handleErr(e);
+      body.replaceChildren(h('div', { class: 'card stack' },
+        h('div', { class: 'error' }, (e && e.message) || 'Не удалось загрузить данные'),
+        h('button', { class: 'btn', onclick: paint }, icon('refresh'), 'Повторить')));
+    }
   }
 
   async function groupsPanel() {
@@ -1163,7 +1220,9 @@ async function viewAdmin() {
     const add = h('form', { class: 'row', onsubmit: async ev => {
       ev.preventDefault();
       if (!name.value.trim()) return;
-      try { await api('POST', '/api/admin/groups', { name: name.value }); toast('Группа создана'); paint(); } catch (e) { handleErr(e); }
+      if (ev.submitter) ev.submitter.disabled = true;
+      try { await api('POST', '/api/admin/groups', { name: name.value }); toast('Группа создана'); paint(); }
+      catch (e) { if (ev.submitter) ev.submitter.disabled = false; handleErr(e); }
     } }, name, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Создать группу' }, icon('plus')));
     const list = h('div', { class: 'card' }, groups.length ? groups.map(g => h('div', { class: 'item' },
       h('div', { class: 'grow' },
@@ -1190,11 +1249,12 @@ async function viewAdmin() {
     const form = h('form', { class: 'card stack', onsubmit: async ev => {
       ev.preventDefault();
       if (!fio.value.trim()) return;
+      if (ev.submitter) ev.submitter.disabled = true;
       try {
         const r = await api('POST', '/api/admin/users', { full_name: fio.value });
         toast('Добавлен. Личный ключ: ' + r.user.key);
         paint();
-      } catch (e) { handleErr(e); }
+      } catch (e) { if (ev.submitter) ev.submitter.disabled = false; handleErr(e); }
     } },
       h('h2', { class: 'h2' }, 'Новый преподаватель'),
       h('div', { class: 'row' }, fio, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Добавить преподавателя' }, icon('plus'))),
@@ -1211,8 +1271,12 @@ async function viewAdmin() {
           if (!confirm('Выдать новый ключ для ' + u.full_name + '? Старый перестанет работать, преподаватель будет выведен из системы.')) return;
           try { await api('POST', '/api/admin/users/' + u.id + '/key'); toast('Ключ обновлён'); paint(); } catch (e) { handleErr(e); }
         } }, icon('refresh')),
-        h('button', { class: 'btn btn-sm' + (u.active ? ' btn-danger' : ''), onclick: async () => {
-          try { await api('PUT', '/api/admin/users/' + u.id, { active: !u.active }); paint(); } catch (e) { handleErr(e); }
+        h('button', { class: 'btn btn-sm' + (u.active ? ' btn-danger' : ''), onclick: async ev => {
+          if (u.active && !confirm('Отключить ' + u.full_name + '? Преподаватель сразу выйдет из системы.')) return;
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          try { await api('PUT', '/api/admin/users/' + u.id, { active: !u.active }); paint(); }
+          catch (e) { btn.disabled = false; handleErr(e); }
         } }, u.active ? 'Отключить' : 'Включить'))))
       : h('div', { class: 'empty' }, 'Преподавателей пока нет. Добавьте первого выше.'));
     return [seg, form, list];
@@ -1223,7 +1287,28 @@ async function viewAdmin() {
 }
 
 // ------------------------------------------------------------------ старт
-window.addEventListener('hashchange', () => { if (me) render(); });
+window.addEventListener('hashchange', () => {
+  if (!me) { currentHash = location.hash || '#/'; return; }
+  if (formDirty && !confirm('Выйти без сохранения? Введённые данные будут потеряны.')) {
+    history.replaceState(null, '', currentHash);   // адрес возвращаем, форму на экране не трогаем
+    return;
+  }
+  formDirty = false;
+  currentHash = location.hash || '#/';
+  render();
+});
+window.addEventListener('beforeunload', e => {
+  if (formDirty) { e.preventDefault(); e.returnValue = ''; }   // закрытие вкладки или оболочки
+});
+
+// Длинные формы (лекция, книга) защищаем от случайного ухода: черновиков сервер не хранит.
+function guardForm(form) {
+  formDirty = false;
+  const mark = () => { formDirty = true; };
+  form.addEventListener('input', mark);
+  form.addEventListener('change', mark);
+  return form;
+}
 
 // ------------------------------------------------------------------ синхронизация и сеть
 function setNet(online) { $net.hidden = online; }

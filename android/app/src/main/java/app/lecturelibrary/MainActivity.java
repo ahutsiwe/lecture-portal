@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -226,8 +227,18 @@ public class MainActivity extends Activity {
     }
 
     private void openExternal(Uri u) {
+        Intent view = new Intent(Intent.ACTION_VIEW, u);
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, u));
+            if (isOwn(u) && "/download/app.apk".equals(u.getPath())) {
+                // Ссылку на APK нельзя отдавать своей же оболочке: она снова откроет её внутри и зациклится.
+                // Показываем выбор, но без нашего приложения — останется браузер или менеджер загрузок.
+                Intent chooser = Intent.createChooser(view, null);
+                chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+                        new ComponentName[]{new ComponentName(this, MainActivity.class)});
+                startActivity(chooser);
+            } else {
+                startActivity(view);
+            }
         } catch (ActivityNotFoundException e) {
             // некому открыть — ничего не делаем
         }

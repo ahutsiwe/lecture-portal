@@ -647,6 +647,9 @@ class BackupTests(unittest.TestCase):
             fid = t.upload(lid, "Конспект.pdf", PDF)["file"]["id"]
             (srv.data / "app").mkdir(exist_ok=True)
             (srv.data / "app" / "lecture-portal.apk").write_bytes(b"PK\x03\x04apk")
+            # Подпапки в data/ тоже должны попадать в копию (запас на будущее: обложки, версии файлов).
+            (srv.data / "app" / "previews").mkdir(exist_ok=True)
+            (srv.data / "app" / "previews" / "cover.svg").write_bytes(b"<svg/>")
 
             env = dict(os.environ, DATA_DIR=str(srv.data), PYTHONIOENCODING="utf-8")
             run = lambda *a: subprocess.run([sys.executable, str(ROOT / "server.py"), *a], env=env, cwd=str(ROOT),
@@ -662,6 +665,7 @@ class BackupTests(unittest.TestCase):
                 names = tar.getnames()
             self.assertIn("portal.db", names)
             self.assertIn("app/lecture-portal.apk", names)
+            self.assertIn("app/previews/cover.svg", names)
             self.assertEqual(len([n for n in names if n.startswith("uploads/")]), 1)
 
             restored = Path(tempfile.mkdtemp(prefix="portal-restore-"))

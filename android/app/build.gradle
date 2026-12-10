@@ -15,6 +15,12 @@ if (!(serverUrl ==~ /^https?:\/\/[A-Za-z0-9.\-]+(:\d+)?$/)) {
 }
 def serverHost = new URI(serverUrl).host
 
+// Приложение ходит только по HTTPS (network_security_config.xml). Если собрать с http://,
+// сборка пройдёт, но на телефоне будет вечное «Нет подключения». Исключение — эмулятор и localhost.
+if (!serverUrl.startsWith('https://') && !(serverHost == '10.0.2.2' || serverHost == 'localhost')) {
+    throw new GradleException("SERVER_URL должен начинаться с https:// (http разрешён только для 10.0.2.2 и localhost), сейчас: " + serverUrl)
+}
+
 def appName = setting('APP_NAME', 'Лекции')
 if (!(appName ==~ /^[\p{L}\p{N} ._-]{1,30}$/)) {
     throw new GradleException("APP_NAME: только буквы, цифры, пробел, точка, дефис и подчёркивание, до 30 символов")
