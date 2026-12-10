@@ -1,0 +1,31 @@
+# Временный запуск для локальной сети: пока нет домена и HTTPS.
+# Портал открывается по адресу http://192.168.1.41:8080
+# Когда появится домен — переходим на docker-compose.yml (Caddy + HTTPS).
+services:
+  portal:
+    build: .
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      DATA_DIR: /data
+      SECURE_COOKIES: "0"   # локальная сеть без HTTPS
+      TRUST_PROXY: "0"
+      PORTAL_TITLE: ${PORTAL_TITLE:-Библиотека лекций}
+      ORG_NAME: ${ORG_NAME:-Раменский дорожно-строительный техникум}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-200}
+      SYNC_INTERVAL: ${SYNC_INTERVAL:-30}
+      ADMIN_LOGIN: ${ADMIN_LOGIN:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      INTEGRATION_API_KEY: ${INTEGRATION_API_KEY:-}
+    volumes:
+      - ./data:/data
+    ports:
+      - "8080:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
