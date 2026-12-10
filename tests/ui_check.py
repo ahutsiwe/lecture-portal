@@ -29,9 +29,12 @@ IPHONE = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/60
 ANDROID = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
            "(KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36")
 problems = []
+checks = 0
 
 
 def check(cond, msg):
+    global checks
+    checks += 1
     print(("  ok   " if cond else "  FAIL ") + msg)
     if not cond:
         problems.append(msg)
@@ -43,7 +46,7 @@ def main():
         run(srv)
     finally:
         srv.stop()
-    print("\nПроблем: %d" % len(problems))
+    print("\nПроверок: %d, проблем: %d" % (checks, len(problems)))
     sys.exit(1 if problems else 0)
 
 
@@ -145,6 +148,22 @@ def run(srv):
         page.wait_for_selector(".lecture", timeout=15000)
         check(page.locator(".lecture").count() == 3, "связь вернулась → страница сама загрузила лекции")
         check(page.locator("#netbar").is_hidden(), "полоса «Нет подключения» скрылась")
+        # Отдельный случай: сеть есть, но первый запрос не прошёл (сервер ещё поднимается). Экран не должен залипнуть.
+        blocked = {"was": False}
+        def fail_first(route):
+            if not blocked["was"]:
+                blocked["was"] = True
+                route.abort()
+            else:
+                route.continue_()
+        page.route("**/api/me", fail_first)
+        page.reload()
+        page.wait_for_selector(".login-card")
+        check("Нет подключения к интернету" in page.locator(".login-card").inner_text(),
+              "первый запрос не прошёл → показан экран без сети")
+        page.wait_for_selector(".lecture", timeout=15000)
+        check(page.locator(".lecture").count() == 3, "сеть уже есть → портал сам ушёл с экрана «Нет подключения» без перезагрузки")
+        page.unroute("**/api/me")
         page.get_by_role("link", name="Профиль").click()
         page.wait_for_selector(".kv")
         check(page.locator(".install").count() == 0, "в iPhone-браузере предложений Android нет")

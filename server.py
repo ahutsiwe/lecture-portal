@@ -1725,6 +1725,20 @@ class Handler(BaseHTTPRequestHandler):
 # --------------------------------------------------------------------------
 # Первый запуск и демо-данные
 # --------------------------------------------------------------------------
+class PortalServer(ThreadingHTTPServer):
+    """Сервер, который не считает ошибкой оборванное соединение.
+
+    Телефон уснул, браузер закрыл вкладку — клиент пропадает, и socketserver по умолчанию печатает
+    полную трассировку в лог. Для работающего портала это шум, за которым не видно настоящих ошибок.
+    """
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
 def tiny_pdf(text: str) -> bytes:
     stream = ("BT /F1 22 Tf 72 740 Td (%s) Tj ET" % text).encode("latin-1")
     objs = [
@@ -2098,7 +2112,7 @@ def main():
     if args.import_file:
         sys.exit(0 if import_data(args.import_file) is not None else 1)
     bootstrap(args.demo)
-    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv = PortalServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     shown = "localhost" if args.host in ("127.0.0.1", "0.0.0.0") else args.host
     print("Портал запущен: http://%s:%d   (остановить: Ctrl+C)" % (shown, args.port), flush=True)

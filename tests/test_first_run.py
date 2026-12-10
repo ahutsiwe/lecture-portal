@@ -265,6 +265,21 @@ class FirstRunTests(unittest.TestCase):
         for ip in ips:
             self.assertFalse(ip.startswith("127."), "в подсказке для телефона не должно быть localhost")
 
+    def test_client_disconnect_is_not_logged_as_server_error(self):
+        """Телефон уснул и оборвал соединение — это не ошибка сервера, трассировки в логе быть не должно."""
+        import contextlib
+        import io
+        sys.path.insert(0, str(ROOT))
+        import server
+        srv = object.__new__(server.PortalServer)   # без привязки порта: проверяем только обработчик
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            try:
+                raise ConnectionResetError(10054, "обрыв соединения")
+            except ConnectionResetError:
+                srv.handle_error(None, ("127.0.0.1", 12345))
+        self.assertEqual(log.getvalue(), "")
+
 
 if __name__ == "__main__":
     unittest.main()

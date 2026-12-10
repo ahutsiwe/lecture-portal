@@ -15,8 +15,8 @@ python3 server.py --rotate-integration-key       # перевыпустить к
 python3 server.py --backup [папка] [--keep 14]   # резервная копия (база + файлы) в .tar.gz
 python3 server.py --import файл.json             # массовый импорт групп, преподавателей и лекций из JSON (см. import-example.json)
 python3 import_groups.py / import_teachers.py    # группы / преподаватели из groups-schedule.txt / teachers-schedule.txt
-python3 -m unittest discover -s tests            # 63 автотеста (54 в test_api.py, 3 в test_import.py, 6 в test_first_run.py), ~30 секунд
-python3 tests/ui_check.py                        # 80 проверок в браузере (нужен Playwright + chromium), ~2 минуты
+python3 -m unittest discover -s tests            # 64 автотеста (54 в test_api.py, 3 в test_import.py, 7 в test_first_run.py), ~30 секунд
+python3 tests/ui_check.py                        # 82 проверки в браузере (нужен Playwright + chromium), ~2 минуты
 docker compose up -d --build                     # боевой запуск (см. docs/DEPLOY.md)
 ```
 

@@ -248,6 +248,28 @@ function showOffline() {
       h('h1', { class: 'h1' }, cfg.title),
       h('p', { class: 'sub' }, 'Нет подключения к интернету. Лекции откроются, как только связь появится.'),
       h('button', { class: 'btn btn-primary btn-block', onclick: () => location.reload() }, icon('refresh'), 'Повторить'))));
+  // navigator.onLine может быть true, а запрос всё равно не проходить: сеть ещё поднимается, сервер
+  // запускается. Пробуем сами, с нарастающей паузой, а не ждём только события online.
+  let wait = 3000;
+  const retry = async () => {
+    if (!offlineScreen) return;
+    try {
+      const m = await api('GET', '/api/me');
+      offlineScreen = false;
+      me = m;
+      render();
+      return;
+    } catch (e) {
+      if (e && e.status && e.status !== 0) {   // сервер ответил — значит связь есть, показываем обычный экран
+        offlineScreen = false;
+        render();
+        return;
+      }
+    }
+    setTimeout(retry, wait);
+    wait = Math.min(30000, wait * 2);
+  };
+  setTimeout(retry, wait);
 }
 
 function showLogin(message) {
