@@ -276,6 +276,52 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(s.get("/api/lectures").status, 401)
         self.assertEqual(s.post("/api/login/student", {"code": new}).status, 200)
 
+    def test_audit_log_is_admin_only(self):
+        self.assertEqual(Client(self.port).get("/api/admin/audit").status, 401)
+        self.assertEqual(self.sa.get("/api/admin/audit").status, 403)
+        self.assertEqual(self.t1.get("/api/admin/audit").status, 403)
+        r = self.admin.get("/api/admin/audit")
+        self.assertEqual(r.status, 200)
+        self.assertIn("entries", r.data)
+        self.assertEqual(self.admin.get("/api/admin/audit?limit=abc").status, 400)
+        self.assertEqual(len(self.admin.get("/api/admin/audit?limit=1")["entries"]), 1)
+        self.assertEqual(len(self.admin.get("/api/admin/audit?limit=99999")["entries"]) <= 500, True)
+
+    def test_audit_log_records_actions_without_secrets(self):
+        t = self.make_teacher("Журналов Ж.Ж.")
+        old_key = t.key
+        g = self.admin.post("/api/admin/groups", {"name": "777 ЖУР"})["group"]
+        old_code = g["code"]
+        r = self.admin.post("/api/admin/users/%d/key" % t.uid)
+        new_key = r["user"]["key"]
+        self.admin.post("/api/admin/groups/%d/code" % g["id"])
+        self.admin.req("PUT", "/api/admin/users/%d" % t.uid, {"active": False})
+        self.admin.req("PUT", "/api/admin/users/%d" % t.uid, {"active": True})
+        lec = self.t1.post("/api/lectures", {"title": "Журнальная лекция", "subject": "s", "group_ids": [self.ga["id"]]})["lecture"]
+        fid = self.t1.upload(lec["id"], "журнал.pdf", PDF)["file"]["id"]
+        self.t1.req("DELETE", "/api/files/%d" % fid)
+        self.admin.req("DELETE", "/api/lectures/%d" % lec["id"])
+        self.admin.req("DELETE", "/api/admin/groups/%d" % g["id"])
+        entries = self.admin.get("/api/admin/audit?limit=500")["entries"]
+        actions = [e["action"] for e in entries]
+        for want in ("teacher.created", "teacher.key_regenerated", "teacher.disabled", "teacher.enabled",
+                     "group.created", "group.code_regenerated", "group.deleted",
+                     "lecture.created", "lecture.file_added", "lecture.file_deleted", "lecture.deleted"):
+            self.assertIn(want, actions, want)
+        by_action = {}
+        for e in entries:
+            by_action.setdefault(e["action"], e)
+        self.assertIn("Журналов", by_action["teacher.key_regenerated"]["details"])
+        self.assertEqual(by_action["teacher.key_regenerated"]["actor"]["role"], "admin")
+        self.assertEqual(by_action["lecture.created"]["actor"]["name"], "Иванова А.П.")
+        self.assertEqual(by_action["lecture.created"]["actor"]["role"], "teacher")
+        self.assertIn("Журнальная лекция", by_action["lecture.deleted"]["details"])
+        blob = json.dumps(entries, ensure_ascii=False)
+        for secret in (old_key.replace("-", ""), new_key, new_key.replace("-", ""), old_code, ADMIN_PW):
+            self.assertNotIn(secret, blob)
+        ids = [e["id"] for e in entries]
+        self.assertEqual(ids, sorted(ids, reverse=True))  # новые записи сверху
+
     def test_logout(self):
         s = Client(self.port)
         s.post("/api/login/student", {"code": self.ga["code"]})
@@ -942,6 +988,20 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.student.get("/api/books")["token"].count("-"), 3)  # отпечаток: количество-максимум-сумма-счётчик версий
         for bad in ("/files/book/1/../../server.py", "/files/book/%2e%2e/server.py", "/files/book/1;x", "/files/book/-1", "/files/book/abc"):
             self.assertIn(self.student.get(bad).status, (400, 404), bad)
+
+    def test_books_are_written_to_audit_log(self):
+        b = self.book(title="Журнальная книга", category="Журнал")
+        self.put_file(self.t1, b["id"], "книга.pdf", PDF)
+        self.t1.req("PUT", "/api/books/%d" % b["id"], {"title": "Журнальная книга 2"})
+        self.t1.req("DELETE", "/api/books/%d/file" % b["id"])
+        self.admin.req("DELETE", "/api/books/%d" % b["id"])
+        entries = self.admin.get("/api/admin/audit?limit=500")["entries"]
+        mine = [e for e in entries if e["entity_type"] == "book" and e["entity_id"] == b["id"]]
+        self.assertEqual([e["action"] for e in mine],
+                         ["book.deleted", "book.file_deleted", "book.updated", "book.file_added", "book.created"])
+        self.assertIn("Журнальная книга 2", mine[0]["details"])
+        self.assertEqual(mine[-1]["actor"]["name"], "Иванова А.П.")
+        self.assertEqual(self.t1.get("/api/admin/audit").status, 403)  # журнал видит только администратор
 
     def test_lecture_files_are_still_isolated(self):
         """Общий код выдачи файлов не ослабил права: чужой преподаватель по-прежнему не получает файл лекции."""
