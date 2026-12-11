@@ -134,15 +134,6 @@ function plural(n, one, few, many) {
 }
 function fmtCode(c) { return c.slice(0, 3) + ' ' + c.slice(3); }
 
-function watched() {
-  try { return new Set(JSON.parse(localStorage.getItem('watched') || '[]')); } catch (e) { return new Set(); }
-}
-function setWatched(id, on) {
-  const s = watched();
-  if (on) s.add(id); else s.delete(id);
-  try { localStorage.setItem('watched', JSON.stringify([...s])); } catch (e) { /* приватный режим */ }
-}
-
 function roleName(r) { return r === 'admin' ? 'Администратор' : r === 'teacher' ? 'Преподаватель' : 'Студент'; }
 function initials(name) {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
@@ -512,13 +503,12 @@ async function render() {
 }
 
 // ------------------------------------------------------------------ список лекций
-function lectureCard(l, seen) {
+function lectureCard(l) {
   const videoCount = (l.video ? 1 : 0) + l.files.filter(f => f.kind === 'video').length;
   const other = l.files.filter(f => f.kind !== 'video').length;
   return h('a', { class: 'card lecture', href: '#/lecture/' + l.id },
     h('div', { class: 'row between' },
-      h('span', { class: 'tag' }, l.subject),
-      seen ? h('span', { class: 'seen' }, icon('check'), 'Просмотрено') : null),
+      h('span', { class: 'tag' }, l.subject)),
     h('h3', null, l.title),
     h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
     h('div', { class: 'badges' },
@@ -533,7 +523,6 @@ async function viewLectures() {
   const first = await api('GET', '/api/lectures');
   let lectures = first.lectures;
   syncToken = first.token;
-  let seenSet = watched();
   let subjects = [];
   const calcSubjects = () => {
     subjects = [...new Set(lectures.map(l => l.subject))].sort((a, b) => a.localeCompare(b, 'ru'));
@@ -553,7 +542,6 @@ async function viewLectures() {
     heroStat);
 
   function paint() {
-    seenSet = watched();
     const q = normSearch(filters.q.trim());
     const shown = lectures.filter(l =>
       (!filters.subject || l.subject === filters.subject) &&
@@ -576,7 +564,7 @@ async function viewLectures() {
           : (isStaff() ? h('a', { class: 'btn btn-primary', href: '#/new' }, icon('plus'), 'Добавить лекцию') : 'Загляните позже — преподаватели добавят материалы.')));
       return;
     }
-    fill(list, shown.map(l => lectureCard(l, seenSet.has(l.id))));
+    fill(list, shown.map(lectureCard));
   }
 
   const search = h('input', {
@@ -649,17 +637,7 @@ async function viewLecture([id]) {
     nodes.push(h('div', { class: 'empty' }, 'К этой лекции пока ничего не прикреплено.'));
   }
 
-  if (me.role === 'student') {
-    let on = watched().has(l.id);
-    const btn = h('button', { class: 'btn btn-block' });
-    const paintBtn = () => {
-      btn.className = 'btn btn-block' + (on ? '' : ' btn-primary');
-      btn.replaceChildren(icon('check'), on ? 'Отмечено как просмотренное' : 'Отметить как просмотренное');
-    };
-    btn.addEventListener('click', () => { on = !on; setWatched(l.id, on); paintBtn(); });
-    paintBtn();
-    nodes.push(btn);
-  } else {
+  if (me.role !== 'student') {
     nodes.push(h('div', { class: 'card stack' },
       h('div', { class: 'row wrap' },
         (l.groups || []).map(g => h('span', { class: 'badge' }, icon('users'), g.name)),

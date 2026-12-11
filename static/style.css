@@ -158,8 +158,6 @@ a.card:active { transform: scale(.985); border-color: var(--accent); }
 .h1 { font-size: 24px; font-weight: 800; letter-spacing: -.4px; line-height: 1.2; overflow-wrap: anywhere; }
 .h2 { font-size: 18px; font-weight: 800; }
 .tag { display: inline-block; padding: 4px 10px; border-radius: 999px; background: rgba(232, 119, 46, .14); color: var(--accent2); font-size: 12.5px; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.seen { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); font-size: 12.5px; font-weight: 700; }
-.seen svg { width: 15px; height: 15px; }
 .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .badge { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 13px; background: rgba(255, 255, 255, .04); border: 1px solid var(--line); padding: 4px 10px; border-radius: 999px; }
 .badge svg { width: 15px; height: 15px; }
