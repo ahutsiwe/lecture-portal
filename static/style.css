@@ -78,6 +78,34 @@ h1, h2, h3, p { margin: 0; }
 .content { display: flex; flex-direction: column; gap: 14px; }
 .loading, .empty { color: var(--muted); text-align: center; padding: 36px 12px; }
 .empty .big { font-size: 17px; color: var(--text); font-weight: 700; margin-bottom: 6px; }
+.empty .ico { width: 58px; height: 58px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; color: var(--accent2); background: rgba(232, 119, 46, .1); border: 1px solid rgba(232, 119, 46, .25); }
+.empty .ico svg { width: 26px; height: 26px; }
+
+/* Профиль */
+.profile-hero {
+  display: flex; align-items: center; gap: 16px; padding: 22px;
+  border-radius: 26px; border: 1px solid rgba(232, 119, 46, .22);
+  background:
+    radial-gradient(420px 220px at 90% -20%, rgba(232, 119, 46, .24), transparent 70%),
+    linear-gradient(135deg, rgba(29, 39, 80, .96), rgba(14, 20, 43, .96));
+  box-shadow: 0 18px 46px rgba(0, 0, 0, .32);
+}
+.profile-hero .grow { min-width: 0; }
+.profile-hero .h1 { font-size: 26px; margin: 4px 0 3px; }
+.avatar {
+  width: 64px; height: 64px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 800; font-size: 22px; letter-spacing: .5px; color: #fff;
+  background: linear-gradient(135deg, #e8772e, #b8521a);
+  box-shadow: 0 10px 26px rgba(232, 119, 46, .28);
+}
+.avatar.sm { width: 40px; height: 40px; font-size: 14px; box-shadow: none; }
+.logout-btn { color: var(--muted); background: transparent; }
+@media (hover: hover) { .logout-btn:hover { color: #ff9a9a; border-color: rgba(239, 91, 91, .4); } }
+@media (max-width: 640px) {
+  .profile-hero { padding: 18px; gap: 13px; }
+  .avatar { width: 54px; height: 54px; font-size: 19px; }
+  .profile-hero .h1 { font-size: 22px; }
+}
 
 /* Брендовый блок страницы */
 .hero {
@@ -187,7 +215,7 @@ a.card:active { transform: scale(.985); border-color: var(--accent); }
 .digit { width: 100%; aspect-ratio: 3 / 4; max-height: 74px; text-align: center; font-size: 28px; font-weight: 800; border-radius: 16px; border: 1px solid var(--line); background: rgba(8, 12, 28, .6); outline: none; padding: 0; }
 .digit:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(232, 119, 46, .18); }
 .code-hint { font-weight: 800; margin-top: 8px; }
-.install { display: flex; gap: 12px; align-items: flex-start; font-size: 14.5px; }
+.install { display: flex; gap: 12px; align-items: flex-start; font-size: 14.5px; background: linear-gradient(135deg, rgba(232, 119, 46, .12), rgba(20, 27, 56, .92)); border-color: rgba(232, 119, 46, .25); }
 .install svg { width: 22px; height: 22px; color: var(--accent2); flex: none; margin-top: 2px; }
 .install b { display: block; font-size: 16px; margin-bottom: 2px; }
 .install .btn { margin-left: auto; }
@@ -217,12 +245,16 @@ a.card:active { transform: scale(.985); border-color: var(--accent); }
 .kv .v { font-weight: 800; font-size: 17px; }
 
 /* ---------- админка ---------- */
-.item { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.item { display: flex; align-items: center; gap: 12px; padding: 14px 10px; border-bottom: 1px solid var(--line); border-radius: 14px; transition: background .12s; }
 .item:last-child { border-bottom: 0; }
+@media (hover: hover) { .item:hover { background: rgba(255, 255, 255, .035); } }
+.item-ico { width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center; color: var(--accent2); background: rgba(232, 119, 46, .1); border: 1px solid rgba(232, 119, 46, .22); }
+.item-ico svg { width: 19px; height: 19px; }
 .item .grow { flex: 1; min-width: 0; }
 .item .t { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.code-chip { font-variant-numeric: tabular-nums; letter-spacing: 2px; font-weight: 800; color: var(--accent2); font-size: 18px; cursor: pointer; background: none; border: 0; padding: 0; }
+.code-chip { font-variant-numeric: tabular-nums; letter-spacing: 2px; font-weight: 800; color: var(--accent2); font-size: 17px; cursor: pointer; background: rgba(232, 119, 46, .1); border: 1px solid rgba(232, 119, 46, .3); padding: 7px 11px; border-radius: 12px; transition: border-color .12s, background .12s; }
+.code-chip:hover { border-color: var(--accent); background: rgba(232, 119, 46, .16); }
 .secret { padding: 14px; border-radius: 18px; border: 1px dashed var(--accent); background: rgba(232, 119, 46, .08); }
 .secret .pw { font: 800 22px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 1px; margin: 6px 0; word-break: break-all; user-select: all; }
 .pill { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 999px; background: rgba(255, 255, 255, .07); color: var(--muted); }
@@ -291,6 +323,12 @@ a.card.book-card { display: flex; gap: 14px; align-items: flex-start; }
 .book-head { display: flex; gap: 16px; align-items: flex-start; }
 .book-head .stack { flex: 1; min-width: 0; gap: 8px; }
 .book-head .h1 { overflow-wrap: anywhere; }
+.book-hero { align-items: center; }
+.book-hero .h1 { font-size: 26px; }
+@media (max-width: 640px) {
+  .book-hero { align-items: flex-start; }
+  .book-hero .h1 { font-size: 22px; }
+}
 .import-row { display: flex; flex-direction: column; gap: 8px; }
 .import-row .progress { margin: 0; }
 

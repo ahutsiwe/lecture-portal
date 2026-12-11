@@ -144,6 +144,13 @@ function setWatched(id, on) {
 }
 
 function roleName(r) { return r === 'admin' ? 'Администратор' : r === 'teacher' ? 'Преподаватель' : 'Студент'; }
+function initials(name) {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  if (/^\d/.test(parts[0])) return parts[0].slice(0, 3);   // группа: «383 ИБ» → «383»
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
 const isStaff = () => me && (me.role === 'teacher' || me.role === 'admin');
 
 // ------------------------------------------------------------------ вход
@@ -245,6 +252,7 @@ function showOffline() {
   $app.replaceChildren(h('div', { class: 'login-wrap' },
     h('div', { class: 'card login-card' },
       h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      h('div', { class: 'brand-kicker' }, 'РАДОСТ'),
       h('h1', { class: 'h1' }, cfg.title),
       h('p', { class: 'sub' }, 'Нет подключения к интернету. Лекции откроются, как только связь появится.'),
       h('button', { class: 'btn btn-primary btn-block', onclick: () => location.reload() }, icon('refresh'), 'Повторить'))));
@@ -410,6 +418,7 @@ function showForcedPassword() {
   $app.replaceChildren(h('div', { class: 'login-wrap' },
     h('div', { class: 'card login-card' },
       h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      h('div', { class: 'brand-kicker' }, 'РАДОСТ'),
       h('h1', { class: 'h1' }, 'Смена пароля'),
       h('p', { class: 'sub' }, 'Вы вошли с временным паролем. Придумайте свой — без этого портал недоступен.'),
       form,
@@ -557,6 +566,7 @@ async function viewLectures() {
       subjects.map(s => h('button', { class: 'chip' + (filters.subject === s ? ' active' : ''), onclick: () => { filters.subject = s; paint(); } }, s)));
     if (!shown.length) {
       list.replaceChildren(h('div', { class: 'empty' },
+        h('div', { class: 'ico' }, icon('list')),
         h('div', { class: 'big' }, lectures.length ? 'Ничего не найдено' : (isStaff() ? 'Лекций пока нет' : 'Пока нет лекций для вашей группы')),
         lectures.length ? h('div', { class: 'stack' },
           'Попробуйте изменить запрос или выбрать «Все».',
@@ -876,6 +886,7 @@ async function viewLibrary() {
     fill(count, (filters.bq || filters.bcat) && books.length ? 'Найдено: ' + shown.length + ' из ' + books.length : '');
     if (!shown.length) {
       list.replaceChildren(h('div', { class: 'empty' },
+        h('div', { class: 'ico' }, icon('book')),
         h('div', { class: 'big' }, books.length ? 'Ничего не найдено' : 'В библиотеке пока нет книг'),
         books.length ? h('div', { class: 'stack' },
           'Попробуйте изменить запрос или выбрать «Все».',
@@ -918,7 +929,7 @@ async function viewLibrary() {
 async function viewBook([id]) {
   const { book: b } = await api('GET', '/api/books/' + id);
   const nodes = [];
-  nodes.push(h('div', { class: 'book-head' },
+  nodes.push(h('div', { class: 'card book-head book-hero' },
     cover(b, true),
     h('div', { class: 'stack' },
       h('div', null, h('span', { class: 'tag' }, b.category)),
@@ -938,12 +949,17 @@ async function viewBook([id]) {
     actions.push(h('a', { class: 'btn btn-block' + (b.file ? '' : ' btn-primary'), href: b.link, target: '_blank', rel: 'noopener noreferrer' },
       icon('external'), host ? 'Открыть на ' + host : 'Открыть по ссылке'));
   }
-  if (actions.length) nodes.push(h('div', { class: 'stack' }, actions));
-  else nodes.push(h('div', { class: 'empty' }, 'У книги пока нет ни файла, ни ссылки. Студенты её не видят — добавьте файл через «Изменить».'));
+  if (actions.length) nodes.push(h('div', { class: 'card stack book-actions' },
+    h('h2', { class: 'h2' }, 'Доступ к книге'), actions));
+  else nodes.push(h('div', { class: 'card empty' },
+    h('div', { class: 'ico' }, icon('book')),
+    'У книги пока нет ни файла, ни ссылки. Студенты её не видят — добавьте файл через «Изменить».'));
 
   if (b.file && !b.file.inline) nodes.push(h('p', { class: 'hint' }, 'Файл ' + b.file.ext.toUpperCase() + ' откроется в программе для чтения на вашем устройстве.'));
-  if (b.description) nodes.push(h('div', { class: 'card desc' }, b.description));
-  if (b.source) nodes.push(h('div', { class: 'card' }, kv('shield', 'Источник и основание размещения', b.source)));
+  if (b.description) nodes.push(h('div', { class: 'card stack' },
+    h('h2', { class: 'h2' }, 'Описание'), h('div', { class: 'desc' }, b.description)));
+  if (b.source) nodes.push(h('div', { class: 'card stack' },
+    h('h2', { class: 'h2' }, 'Источник'), kv('shield', 'Основание размещения', b.source)));
   nodes.push(h('div', { class: 'meta' }, 'Добавил(а): ' + b.added_by.name + ' · ' + fmtDate(b.created_at)));
 
   if (b.can_edit) {
@@ -1181,45 +1197,54 @@ function kv(ic, k, v) {
 
 async function viewProfile() {
   const nodes = [];
-  if (me.role === 'student') {
-    nodes.push(h('div', { class: 'card' },
-      kv('users', 'Группа', me.group.name),
-      kv('cap', 'Роль', 'Студент'),
-      kv('key', 'Вход', 'по коду группы'),
-      cfg.org ? kv('school', 'Учебное заведение', cfg.org) : null));
-  } else {
-    nodes.push(h('div', { class: 'card' },
-      kv('user', 'Имя', me.user.full_name),
-      me.role === 'admin' ? kv('key', 'Логин', me.user.login) : kv('key', 'Вход', 'по личному ключу'),
-      kv('shield', 'Роль', roleName(me.role))));
-    if (me.role === 'admin') {
-      const err = h('div', { class: 'error', hidden: true });
-      const oldPw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
-      const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
-      const n2 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
-      const btn = h('button', { class: 'btn btn-block', type: 'submit' }, 'Сменить пароль');
-      nodes.push(h('form', { class: 'card stack', onsubmit: async ev => {
-        ev.preventDefault();
-        err.hidden = true;
-        if (n1.value !== n2.value) { err.textContent = 'Новые пароли не совпадают'; err.hidden = false; return; }
-        btn.disabled = true;
-        try {
-          await api('POST', '/api/password', { old: oldPw.value, new: n1.value });
-          oldPw.value = ''; n1.value = ''; n2.value = '';
-          toast('Пароль изменён');
-        } catch (e) { err.textContent = e.message; err.hidden = false; }
-        btn.disabled = false;
-      } },
-        h('h2', { class: 'h2' }, 'Смена пароля'),
-        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Текущий пароль'), oldPw),
-        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Новый пароль (от 8 символов)'), n1),
-        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Повторите новый пароль'), n2),
-        err, btn));
-    }
+  const displayName = me.role === 'student' ? me.group.name : me.user.full_name;
+  const roleLine = me.role === 'student'
+    ? 'Студент · вход по коду группы'
+    : (me.role === 'admin' ? 'Администратор · управление порталом' : 'Преподаватель · личные материалы');
+  nodes.push(h('div', { class: 'profile-hero' },
+    h('div', { class: 'avatar' }, initials(displayName)),
+    h('div', { class: 'grow' },
+      h('div', { class: 'hero-kicker' }, 'РАДОСТ'),
+      h('h1', { class: 'h1' }, displayName),
+      h('div', { class: 'meta' }, roleLine))));
+
+  const details = me.role === 'student'
+    ? [kv('users', 'Группа', me.group.name),
+       kv('cap', 'Роль', 'Студент'),
+       kv('key', 'Вход', 'по коду группы'),
+       cfg.org ? kv('school', 'Учебное заведение', cfg.org) : null]
+    : [kv('user', 'Имя', me.user.full_name),
+       me.role === 'admin' ? kv('key', 'Логин', me.user.login) : kv('key', 'Вход', 'по личному ключу'),
+       kv('shield', 'Роль', roleName(me.role))];
+  nodes.push(h('div', { class: 'card stack' }, h('h2', { class: 'h2' }, 'Данные'), details));
+
+  if (me.role === 'admin') {
+    const err = h('div', { class: 'error', hidden: true });
+    const oldPw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password' });
+    const n1 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+    const n2 = h('input', { class: 'input', type: 'password', autocomplete: 'new-password' });
+    const btn = h('button', { class: 'btn btn-block', type: 'submit' }, 'Сменить пароль');
+    nodes.push(h('form', { class: 'card stack form-card', onsubmit: async ev => {
+      ev.preventDefault();
+      err.hidden = true;
+      if (n1.value !== n2.value) { err.textContent = 'Новые пароли не совпадают'; err.hidden = false; return; }
+      btn.disabled = true;
+      try {
+        await api('POST', '/api/password', { old: oldPw.value, new: n1.value });
+        oldPw.value = ''; n1.value = ''; n2.value = '';
+        toast('Пароль изменён');
+      } catch (e) { err.textContent = e.message; err.hidden = false; }
+      btn.disabled = false;
+    } },
+      h('h2', { class: 'h2' }, 'Смена пароля'),
+      h('div', { class: 'field' }, h('label', { class: 'label' }, 'Текущий пароль'), oldPw),
+      h('div', { class: 'field' }, h('label', { class: 'label' }, 'Новый пароль (от 8 символов)'), n1),
+      h('div', { class: 'field' }, h('label', { class: 'label' }, 'Повторите новый пароль'), n2),
+      err, btn));
   }
   if (inApp) nodes.push(h('div', { class: 'card' }, kv('phone', 'Приложение', 'версия ' + appVersion)));
   nodes.push(appPromo(), updateNotice());
-  nodes.push(h('button', { class: 'btn btn-block btn-danger', onclick: doLogout }, icon('logout'), 'Выйти'));
+  nodes.push(h('button', { class: 'btn btn-block btn-ghost logout-btn', onclick: doLogout }, icon('logout'), 'Выйти'));
   return nodes.filter(Boolean);
 }
 
@@ -1232,6 +1257,10 @@ async function viewAdmin() {
   let tab = 'groups';
   const body = h('div', { class: 'stack' });
   const seg = h('div', { class: 'seg' });
+  const head = h('div', { class: 'hero admin-hero' },
+    h('div', { class: 'hero-kicker' }, 'РАДОСТ · УПРАВЛЕНИЕ'),
+    h('h1', { class: 'hero-title' }, 'Админка'),
+    h('div', { class: 'hero-sub' }, 'Группы, коды доступа и преподаватели'));
 
   function paintSeg() {
     seg.replaceChildren(
@@ -1267,6 +1296,7 @@ async function viewAdmin() {
       catch (e) { if (ev.submitter) ev.submitter.disabled = false; handleErr(e); }
     } }, name, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Создать группу' }, icon('plus')));
     const list = h('div', { class: 'card' }, groups.length ? groups.map(g => h('div', { class: 'item' },
+      h('div', { class: 'item-ico' }, icon('users')),
       h('div', { class: 'grow' },
         h('div', { class: 't' }, g.name),
         h('div', { class: 'meta' }, g.lectures + ' ' + plural(g.lectures, 'лекция', 'лекции', 'лекций'))),
@@ -1280,7 +1310,10 @@ async function viewAdmin() {
           if (!confirm('Удалить группу ' + g.name + '? Лекции останутся, но перестанут быть доступны этой группе.')) return;
           try { await api('DELETE', '/api/admin/groups/' + g.id); toast('Группа удалена'); paint(); } catch (e) { handleErr(e); }
         } }, icon('trash')))))
-      : h('div', { class: 'empty' }, 'Групп пока нет. Создайте первую выше.'));
+      : h('div', { class: 'empty' },
+          h('div', { class: 'ico' }, icon('users')),
+          h('div', { class: 'big' }, 'Групп пока нет'),
+          'Создайте первую выше.'));
     return [seg, h('div', { class: 'card stack' }, h('h2', { class: 'h2' }, 'Новая группа'), add,
       h('div', { class: 'hint' }, 'Код группы (6 цифр) выдаётся автоматически — его студенты вводят для входа.')), list];
   }
@@ -1302,6 +1335,7 @@ async function viewAdmin() {
       h('div', { class: 'row' }, fio, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Добавить преподавателя' }, icon('plus'))),
       h('div', { class: 'hint' }, 'Личный ключ создаётся автоматически и всегда виден здесь. ФИО пишите так же, как в расписании (например, Гайко Ю.М.) — тогда лекции потом привяжутся к парам.'));
     const list = h('div', { class: 'card' }, users.length ? users.map(u => h('div', { class: 'item' },
+      h('div', { class: 'avatar sm' }, initials(u.full_name)),
       h('div', { class: 'grow' },
         h('div', { class: 't' }, u.full_name),
         h('div', { class: 'row wrap' },
@@ -1320,12 +1354,15 @@ async function viewAdmin() {
           try { await api('PUT', '/api/admin/users/' + u.id, { active: !u.active }); paint(); }
           catch (e) { btn.disabled = false; handleErr(e); }
         } }, u.active ? 'Отключить' : 'Включить'))))
-      : h('div', { class: 'empty' }, 'Преподавателей пока нет. Добавьте первого выше.'));
+      : h('div', { class: 'empty' },
+          h('div', { class: 'ico' }, icon('school')),
+          h('div', { class: 'big' }, 'Преподавателей пока нет'),
+          'Добавьте первого выше.'));
     return [seg, form, list];
   }
 
   paint();
-  return body;
+  return h('div', { class: 'stack' }, head, body);
 }
 
 // ------------------------------------------------------------------ старт
