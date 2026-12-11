@@ -107,6 +107,55 @@ docker compose -f docker-compose.lan.yml up -d --build
 
 Когда появится домен, переходим на `docker-compose.yml` (Caddy сам выпустит сертификат) и переносим данные: папка `data/` та же.
 
+## Публикация без публичного IP: CloudPub
+
+Если провайдер не даёт публичный IPv4 (CGNAT), а Cloudflare в России недоступен, портал можно опубликовать через российский сервис CloudPub. Он даёт HTTPS-адрес вида `https://имя.cloudpub.ru` и умеет подключать собственный домен.
+
+Установка клиента на сервере:
+
+```bash
+mkdir -p /opt/cloudpub && cd /opt/cloudpub
+sudo wget -q -O clo.tar.gz https://cloudpub.ru/download/stable/clo-3.7.1210-stable-linux-x86_64.tar.gz
+sudo tar -xzf clo.tar.gz
+sudo ln -sf /opt/cloudpub/clo /usr/local/bin/clo
+clo set token <токен из личного кабинета CloudPub>
+```
+
+Публикация локального порта 8080:
+
+```bash
+clo publish http 8080
+# Сервис опубликован: http://localhost:8080 -> https://имя.cloudpub.ru
+```
+
+Чтобы туннель поднимался сам после перезагрузки, создайте службу `/etc/systemd/system/cloudpub.service`:
+
+```ini
+[Unit]
+Description=CloudPub tunnel for Lecture Portal
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=server1
+Environment=HOME=/home/server1
+ExecStart=/usr/local/bin/clo publish http 8080
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now cloudpub
+```
+
+Так как сайт открывается по HTTPS, в `.env` портала поставьте `SECURE_COOKIES=1` и `TRUST_PROXY=1`, затем перезапустите контейнер.
+
+Собственный домен: в кабинете CloudPub откройте «Домены» → «Добавить», укажите домен и публикацию. Сервис покажет A-запись (IP) и TXT-запись для подтверждения. Пропишите их в DNS у регистратора (для этого NS домена должны указывать на DNS регистратора, а не на Cloudflare), дождитесь проверки — сертификат выпустится автоматически.
+
 ## Резервные копии
 
 Копия — один файл `.tar.gz`: база + все загруженные файлы + приложение. Снимается **на работающем сервере** (база копируется безопасно, даже если в этот момент кто-то загружает лекцию).
