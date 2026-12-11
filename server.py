@@ -174,6 +174,20 @@ CREATE TABLE IF NOT EXISTS sessions (
   group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
   expires_at INTEGER NOT NULL
 );
+-- Журнал действий: кто и что сделал (выпуск ключа, удаление лекции или книги и т.д.).
+-- Имя и роль действующего лица храним снимком на момент действия, а сами ключи и коды сюда не пишем.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY,
+  actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  actor_name TEXT NOT NULL DEFAULT '',
+  actor_role TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  entity_type TEXT,
+  entity_id INTEGER,
+  details TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log(created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_lecture_groups_group ON lecture_groups(group_id);
 CREATE INDEX IF NOT EXISTS idx_files_lecture ON files(lecture_id);
 """
@@ -494,6 +508,30 @@ def me_payload(ctx):
     }
 
 
+def log_audit(conn, ctx, action, details, entity_type=None, entity_id=None, actor_name=None, actor_role=None):
+    """Запись в журнал действий. Вызывать внутри той же транзакции, что и само действие,
+    чтобы действие и запись о нём появлялись (или откатывались) вместе.
+    Секреты (ключи преподавателей, коды групп, пароли) в details не передавать.
+    ctx=None — действие команды на сервере (импорт, сброс пароля): тогда передают actor_name и actor_role."""
+    if ctx and ctx["role"] == "student":
+        return
+    user = (ctx or {}).get("user") or {}
+    conn.execute(
+        "INSERT INTO audit_log (actor_id, actor_name, actor_role, action, entity_type, entity_id, details, created_at)"
+        " VALUES (?,?,?,?,?,?,?,?)",
+        (user.get("id"), actor_name or user.get("full_name", ""),
+         actor_role or (ctx["role"] if ctx else "system"), action, entity_type, entity_id, details, now()))
+
+
+def audit_json(row):
+    return {
+        "id": row["id"],
+        "actor": {"id": row["actor_id"], "name": row["actor_name"], "role": row["actor_role"]},
+        "action": row["action"], "entity_type": row["entity_type"], "entity_id": row["entity_id"],
+        "details": row["details"], "created_at": row["created_at"],
+    }
+
+
 def fmt_wait(sec: int) -> str:
     return "%d мин." % max(1, math.ceil(sec / 60))
 
@@ -798,6 +836,7 @@ def change_password(h):
     with db() as conn:
         conn.execute("UPDATE users SET pw_hash=?, must_change=0 WHERE id=?", (hash_password(new), u["id"]))
         conn.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (u["id"], ctx["token_hash"]))
+        log_audit(conn, ctx, "admin.password_changed", "Администратор сменил свой пароль", "user", u["id"])
     return {"ok": True}
 
 
@@ -877,6 +916,7 @@ def create_lecture(h):
         conn.executemany("INSERT INTO lecture_groups VALUES (?,?)", [(lid, g) for g in gids])
         row = conn.execute(LECTURE_SELECT + " WHERE l.id=?", (lid,)).fetchone()
         item = serialize_lectures(conn, ctx, [row])[0]
+        log_audit(conn, ctx, "lecture.created", "Создана лекция «%s» (%s)" % (title, subject), "lecture", lid)
     return 201, {"lecture": item}
 
 
@@ -907,6 +947,7 @@ def update_lecture(h, lid):
             conn.executemany("INSERT INTO lecture_groups VALUES (?,?)", [(row["id"], g) for g in gids])
         full = conn.execute(LECTURE_SELECT + " WHERE l.id=?", (row["id"],)).fetchone()
         item = serialize_lectures(conn, ctx, [full])[0]
+        log_audit(conn, ctx, "lecture.updated", "Изменена лекция «%s»" % full["title"], "lecture", row["id"])
     return {"lecture": item}
 
 
@@ -926,6 +967,7 @@ def delete_lecture(h, lid):
             raise ApiError(404, "Лекция не найдена")
         names = [r["stored_name"] for r in conn.execute("SELECT stored_name FROM files WHERE lecture_id=?", (row["id"],))]
         conn.execute("DELETE FROM lectures WHERE id=?", (row["id"],))
+        log_audit(conn, h.ctx, "lecture.deleted", "Удалена лекция «%s» (%s)" % (row["title"], row["subject"]), "lecture", row["id"])
     remove_stored(names)
     return {"ok": True}
 
@@ -998,6 +1040,7 @@ def upload_file(h, lid):
             conn.execute("UPDATE lectures SET updated_at=?, version=version+1 WHERE id=?", (now(), row["id"]))
             f = conn.execute("SELECT * FROM files WHERE id=?", (cur.lastrowid,)).fetchone()
             res = file_json(f)
+            log_audit(conn, ctx, "lecture.file_added", "К лекции «%s» прикреплён файл «%s»" % (row["title"], name), "lecture", row["id"])
     except Exception:
         remove_stored([stored])
         raise
@@ -1008,12 +1051,13 @@ def upload_file(h, lid):
 def delete_file(h, fid):
     with db() as conn:
         f = conn.execute(
-            "SELECT f.*, l.teacher_id FROM files f JOIN lectures l ON l.id=f.lecture_id WHERE f.id=?", (int(fid),)
+            "SELECT f.*, l.teacher_id, l.title AS lecture_title FROM files f JOIN lectures l ON l.id=f.lecture_id WHERE f.id=?", (int(fid),)
         ).fetchone()
         if not f or not can_edit_lecture(h.ctx, f):
             raise ApiError(404, "Файл не найден")
         conn.execute("DELETE FROM files WHERE id=?", (f["id"],))
         conn.execute("UPDATE lectures SET updated_at=?, version=version+1 WHERE id=?", (now(), f["lecture_id"]))
+        log_audit(conn, h.ctx, "lecture.file_deleted", "Удалён файл «%s» у лекции «%s»" % (f["orig_name"], f["lecture_title"]), "lecture", f["lecture_id"])
     remove_stored([f["stored_name"]])
     return {"ok": True}
 
@@ -1236,7 +1280,9 @@ def create_book(h):
             "INSERT INTO books (title, authors, category, year, publisher, description, source, link, added_by,"
             " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (title, authors, category, year, publisher, description, source, link, ctx["user"]["id"], t, t))
-        return 201, {"book": book_json(load_book(conn, ctx, cur.lastrowid), ctx)}
+        bid = cur.lastrowid
+        log_audit(conn, ctx, "book.created", "Добавлена книга «%s» (%s)" % (title, category), "book", bid)
+        return 201, {"book": book_json(load_book(conn, ctx, bid), ctx)}
 
 
 @route("PUT", r"/api/books/(\d+)", auth="staff")
@@ -1257,7 +1303,9 @@ def update_book(h, bid):
         sets.append("updated_at=?"); vals.append(now())
         sets.append("version=version+1")
         conn.execute("UPDATE books SET %s WHERE id=?" % ", ".join(sets), vals + [row["id"]])
-        return {"book": book_json(load_book(conn, ctx, row["id"]), ctx)}
+        updated = load_book(conn, ctx, row["id"])
+        log_audit(conn, ctx, "book.updated", "Изменена книга «%s»" % updated["title"], "book", row["id"])
+        return {"book": book_json(updated, ctx)}
 
 
 @route("DELETE", r"/api/books/(\d+)", auth="staff")
@@ -1265,6 +1313,7 @@ def delete_book(h, bid):
     with db() as conn:
         row = load_editable_book(conn, h.ctx, bid)
         conn.execute("DELETE FROM books WHERE id=?", (row["id"],))
+        log_audit(conn, h.ctx, "book.deleted", "Удалена книга «%s» (%s)" % (row["title"], row["category"]), "book", row["id"])
     remove_stored([row["stored_name"]] if row["stored_name"] else [])
     return {"ok": True}
 
@@ -1281,6 +1330,9 @@ def upload_book_file(h, bid):
             conn.execute("UPDATE books SET orig_name=?, stored_name=?, size=?, updated_at=?, version=version+1 WHERE id=?",
                          (name, stored, length, now(), row["id"]))
             res = book_json(load_book(conn, h.ctx, row["id"]), h.ctx)
+            log_audit(conn, h.ctx, "book.file_replaced" if row["stored_name"] else "book.file_added",
+                      ("Заменён файл книги «%s»: новый файл «%s»" if row["stored_name"]
+                       else "К книге «%s» прикреплён файл «%s»") % (row["title"], name), "book", row["id"])
     except Exception:
         remove_stored([stored])
         raise
@@ -1296,6 +1348,8 @@ def delete_book_file(h, bid):
         conn.execute("UPDATE books SET orig_name=NULL, stored_name=NULL, size=NULL, updated_at=?, version=version+1 WHERE id=?",
                      (now(), row["id"]))
         res = book_json(load_book(conn, h.ctx, row["id"]), h.ctx)
+        if row["stored_name"]:
+            log_audit(conn, h.ctx, "book.file_deleted", "Удалён файл «%s» у книги «%s»" % (row["orig_name"], row["title"]), "book", row["id"])
     if row["stored_name"]:
         remove_stored([row["stored_name"]])
     return {"book": res}
@@ -1339,6 +1393,7 @@ def create_group(h):
         cur = conn.execute("INSERT INTO groups (name, code, created_at) VALUES (?,?,?)",
                            (name, new_group_code(conn), now()))
         g = conn.execute(GROUP_SELECT + " WHERE g.id=?", (cur.lastrowid,)).fetchone()
+        log_audit(conn, h.ctx, "group.created", "Создана группа «%s»" % name, "group", g["id"])
     return 201, {"group": group_json(g, True)}
 
 
@@ -1350,15 +1405,18 @@ def regen_code(h, gid):
         conn.execute("UPDATE groups SET code=? WHERE id=?", (new_group_code(conn), int(gid)))
         conn.execute("DELETE FROM sessions WHERE group_id=?", (int(gid),))  # студенты войдут заново с новым кодом
         g = conn.execute(GROUP_SELECT + " WHERE g.id=?", (int(gid),)).fetchone()
+        log_audit(conn, h.ctx, "group.code_regenerated", "Группе «%s» выдан новый код" % g["name"], "group", int(gid))
     return {"group": group_json(g, True)}
 
 
 @route("DELETE", r"/api/admin/groups/(\d+)", auth="admin")
 def delete_group(h, gid):
     with db() as conn:
-        cur = conn.execute("DELETE FROM groups WHERE id=?", (int(gid),))
-        if not cur.rowcount:
+        g = conn.execute("SELECT * FROM groups WHERE id=?", (int(gid),)).fetchone()
+        if not g:
             raise ApiError(404, "Группа не найдена")
+        conn.execute("DELETE FROM groups WHERE id=?", (int(gid),))
+        log_audit(conn, h.ctx, "group.deleted", "Удалена группа «%s»" % g["name"], "group", int(gid))
     return {"ok": True}
 
 
@@ -1387,17 +1445,20 @@ def create_user(h):
             "INSERT INTO users (full_name, role, access_key, must_change, active, created_at) VALUES (?,?,?,0,1,?)",
             (full_name, "teacher", new_teacher_key(conn), now()))
         u = conn.execute(USER_SELECT + " WHERE u.id=?", (cur.lastrowid,)).fetchone()
+        log_audit(conn, h.ctx, "teacher.created", "Добавлен преподаватель %s, выдан личный ключ" % full_name, "user", u["id"])
     return 201, {"user": user_json(u)}
 
 
 @route("POST", r"/api/admin/users/(\d+)/key", auth="admin")
 def regen_teacher_key(h, uid):
     with db() as conn:
-        if not conn.execute("SELECT 1 FROM users WHERE id=? AND role='teacher'", (int(uid),)).fetchone():
+        t = conn.execute("SELECT * FROM users WHERE id=? AND role='teacher'", (int(uid),)).fetchone()
+        if not t:
             raise ApiError(404, "Преподаватель не найден")
         conn.execute("UPDATE users SET access_key=? WHERE id=?", (new_teacher_key(conn), int(uid)))
         conn.execute("DELETE FROM sessions WHERE user_id=?", (int(uid),))  # со старым ключом больше не войти
         u = conn.execute(USER_SELECT + " WHERE u.id=?", (int(uid),)).fetchone()
+        log_audit(conn, h.ctx, "teacher.key_regenerated", "Преподавателю %s выдан новый личный ключ" % t["full_name"], "user", int(uid))
     return {"user": user_json(u)}
 
 
@@ -1409,12 +1470,15 @@ def update_user(h, uid):
     if int(uid) == h.ctx["user"]["id"] and not d["active"]:
         raise ApiError(400, "Нельзя отключить самого себя")
     with db() as conn:
-        if not conn.execute("SELECT 1 FROM users WHERE id=? AND role='teacher'", (int(uid),)).fetchone():
+        t = conn.execute("SELECT * FROM users WHERE id=? AND role='teacher'", (int(uid),)).fetchone()
+        if not t:
             raise ApiError(404, "Преподаватель не найден")
         conn.execute("UPDATE users SET active=? WHERE id=?", (1 if d["active"] else 0, int(uid)))
         if not d["active"]:
             conn.execute("DELETE FROM sessions WHERE user_id=?", (int(uid),))
         u = conn.execute(USER_SELECT + " WHERE u.id=?", (int(uid),)).fetchone()
+        log_audit(conn, h.ctx, "teacher.enabled" if d["active"] else "teacher.disabled",
+                  ("Включён" if d["active"] else "Отключён") + " преподаватель %s" % t["full_name"], "user", int(uid))
     return {"user": user_json(u)}
 
 
@@ -1429,6 +1493,19 @@ def rotate_integration_key_endpoint(h):
     write_credentials_file(["Ключ интеграции перевыпущен из админки %s:" % time.strftime("%d.%m.%Y %H:%M"),
                             "  %s" % key])
     return {"api_key": key}
+
+
+# ----- журнал действий (только администратор) ---------------------------
+@route("GET", r"/api/admin/audit", auth="admin")
+def list_audit(h):
+    try:
+        limit = int(h.q("limit") or 200)
+    except ValueError:
+        raise ApiError(400, "limit должен быть числом")
+    limit = max(1, min(limit, 500))
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    return {"entries": [audit_json(r) for r in rows]}
 
 
 # ----- интеграция с расписанием ----------------------------------------
@@ -2035,6 +2112,11 @@ def import_data(path):
             except ApiError as e:
                 errors.append('лекция %r: %s' % (raw.get('title'), e.message))
                 stats['lectures_skipped'] += 1
+        if stats['groups_created'] or stats['teachers_created'] or stats['lectures_created']:
+            log_audit(conn, None, 'import.completed',
+                      'Импорт из файла «%s»: создано групп %d, преподавателей %d, лекций %d'
+                      % (Path(path).name, stats['groups_created'], stats['teachers_created'], stats['lectures_created']),
+                      actor_name='Команда на сервере', actor_role='system')
     if cred_lines:
         write_credentials_file(['Импорт из %s:' % path] + cred_lines)
     for line in cred_lines:
@@ -2055,6 +2137,8 @@ def reset_admin() -> None:
         pw = temp_password()
         conn.execute("UPDATE users SET pw_hash=?, must_change=1, active=1 WHERE id=?", (hash_password(pw), u["id"]))
         conn.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+        log_audit(conn, None, "admin.password_reset", "Командой на сервере сброшен пароль администратора %s" % u["login"],
+                  "user", u["id"], actor_name="Команда на сервере", actor_role="system")
     lines = ["Сброс пароля администратора %s:" % time.strftime("%d.%m.%Y %H:%M"),
              "  логин:  %s" % u["login"], "  пароль: %s" % pw,
              "  (пароль временный: при первом входе система попросит его сменить)"]

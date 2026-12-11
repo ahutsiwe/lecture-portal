@@ -402,6 +402,14 @@ def run(srv):
                    if tabs.nth(i).evaluate("e => e.scrollWidth > e.clientWidth + 1")]
         check(not clipped, "подписи вкладок помещаются на экране 360 px: %s" % clipped)
         page.screenshot(path=str(SHOTS / "10-admin-tabs.png"))
+        page.goto(base + "/#/admin")
+        page.get_by_role("button", name="Журнал").click()
+        page.wait_for_selector(".item")
+        audit_text = page.locator(".content").inner_text()
+        check("Создана группа" in audit_text, "в журнале видна запись о создании группы")
+        check("Добавлена книга" in audit_text, "в журнале видна запись о добавлении книги")
+        check(tr["key"] not in audit_text and grp["code"] not in audit_text, "в журнале нет ключей и кодов")
+        page.screenshot(path=str(SHOTS / "11-admin-audit.png"))
         for url in ("/#/library", "/#/book/%d" % b_pdf["id"], "/#/book/new"):
             page.goto(base + url)
             page.wait_for_timeout(500)
