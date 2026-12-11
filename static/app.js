@@ -533,7 +533,15 @@ async function viewLectures() {
   calcSubjects();
 
   const chips = h('div', { class: 'chips' });
-  const list = h('div', { class: 'stack' });
+  const list = h('div', { class: 'stack card-grid' });
+  const heroStat = h('div', { class: 'hero-stat' });
+  const hero = h('div', { class: 'hero' },
+    h('div', { class: 'hero-kicker' }, 'РАДОСТ · БИБЛИОТЕКА ЛЕКЦИЙ'),
+    h('h1', { class: 'hero-title' }, isStaff() ? 'Мои лекции' : 'Лекции'),
+    h('div', { class: 'hero-sub' }, me.role === 'student'
+      ? 'Группа ' + me.group.name + ' · материалы обновляются сами'
+      : 'Материалы, которые видят студенты'),
+    heroStat);
 
   function paint() {
     seenSet = watched();
@@ -541,6 +549,9 @@ async function viewLectures() {
     const shown = lectures.filter(l =>
       (!filters.subject || l.subject === filters.subject) &&
       (!q || normSearch(l.title + ' ' + l.subject + ' ' + l.teacher.name).includes(q)));
+    heroStat.textContent = shown.length
+      ? shown.length + ' ' + plural(shown.length, 'лекция', 'лекции', 'лекций')
+      : 'Пока пусто';
     fill(chips,
       h('button', { class: 'chip' + (!filters.subject ? ' active' : ''), onclick: () => { filters.subject = ''; paint(); } }, 'Все'),
       subjects.map(s => h('button', { class: 'chip' + (filters.subject === s ? ' active' : ''), onclick: () => { filters.subject = s; paint(); } }, s)));
@@ -579,7 +590,7 @@ async function viewLectures() {
   const noticeSlot = h('div', { class: 'notice-slot' });
   fill(noticeSlot, updateNotice());
   reload.refreshNotice = () => fill(noticeSlot, updateNotice());
-  return Object.assign([noticeSlot, search, chips, list], { reload });
+  return Object.assign([hero, noticeSlot, search, chips, list], { reload });
 }
 
 // ------------------------------------------------------------------ лекция
@@ -600,7 +611,7 @@ async function viewLecture([id]) {
   const { lecture: l } = await api('GET', '/api/lectures/' + id);
   const videos = l.files.filter(f => f.kind === 'video');
   const nodes = [];
-  nodes.push(h('div', { class: 'stack' },
+  nodes.push(h('div', { class: 'stack lecture-detail' },
     h('div', null, h('span', { class: 'tag' }, l.subject)),
     h('h1', { class: 'h1' }, l.title),
     h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at))));
@@ -797,7 +808,7 @@ async function viewForm(params) {
       h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Добавить файлы'),
       h('div', { class: 'hint' }, 'PDF, презентации, документы, видео MP4/WebM. До ' + cfg.max_upload_mb + ' МБ каждый.')),
     err, submit);
-  return h('div', { class: 'card' }, guardForm(form));
+  return h('div', { class: 'card form-card' }, guardForm(form));
 }
 
 // ------------------------------------------------------------------ библиотека
@@ -841,8 +852,14 @@ async function viewLibrary() {
   if (filters.bcat && !categories.includes(filters.bcat)) filters.bcat = '';
 
   const chips = h('div', { class: 'chips' });
-  const list = h('div', { class: 'stack' });
+  const list = h('div', { class: 'stack card-grid' });
   const count = h('div', { class: 'hint' });
+  const heroStat = h('div', { class: 'hero-stat' });
+  const hero = h('div', { class: 'hero' },
+    h('div', { class: 'hero-kicker' }, 'РАДОСТ · БИБЛИОТЕКА'),
+    h('h1', { class: 'hero-title' }, 'Книги'),
+    h('div', { class: 'hero-sub' }, 'Учебники и книги для всех групп'),
+    heroStat);
 
   function paint() {
     const q = normSearch(filters.bq.trim());
@@ -850,10 +867,13 @@ async function viewLibrary() {
       .filter(b => (!filters.bcat || b.category === filters.bcat) &&
         (!q || normSearch(b.title + ' ' + b.authors + ' ' + b.category + ' ' + b.publisher).includes(q)))
       .sort((a, b) => a.title.localeCompare(b.title, 'ru'));
+    heroStat.textContent = shown.length
+      ? shown.length + ' ' + plural(shown.length, 'книга', 'книги', 'книг')
+      : 'Пока пусто';
     fill(chips,
       h('button', { class: 'chip' + (!filters.bcat ? ' active' : ''), onclick: () => { filters.bcat = ''; paint(); } }, 'Все'),
       categories.map(c => h('button', { class: 'chip' + (filters.bcat === c ? ' active' : ''), onclick: () => { filters.bcat = c; paint(); } }, c)));
-    fill(count, books.length ? 'Найдено: ' + shown.length + ' из ' + books.length : '');
+    fill(count, (filters.bq || filters.bcat) && books.length ? 'Найдено: ' + shown.length + ' из ' + books.length : '');
     if (!shown.length) {
       list.replaceChildren(h('div', { class: 'empty' },
         h('div', { class: 'big' }, books.length ? 'Ничего не найдено' : 'В библиотеке пока нет книг'),
@@ -888,11 +908,10 @@ async function viewLibrary() {
   };
   reload.stateUrl = '/api/books/state';
 
-  const head = h('h1', { class: 'h1' }, 'Библиотека');
   const adders = isStaff() ? h('div', { class: 'row' },
     h('a', { class: 'btn btn-sm btn-primary', href: '#/book/new' }, icon('plus'), 'Добавить книгу'),
     h('a', { class: 'btn btn-sm', href: '#/book/import' }, icon('file'), 'Загрузить несколько')) : null;
-  return Object.assign([head, adders, search, chips, count, list,
+  return Object.assign([hero, adders, search, chips, count, list,
     h('p', { class: 'hint' }, 'Книги размещены для обучения в техникуме. Не распространяйте файлы за его пределами.')], { reload });
 }
 
@@ -1053,7 +1072,7 @@ async function viewBookForm(params) {
       h('div', { class: 'hint' }, 'Откуда книга и почему её можно разместить: правообладатель, договор, свободная лицензия, общественное достояние.')),
     err, submit);
   category.setAttribute('list', 'book-cats');
-  return h('div', { class: 'card' }, guardForm(form));
+  return h('div', { class: 'card form-card' }, guardForm(form));
 }
 
 function titleFromFileName(name) {
@@ -1144,7 +1163,7 @@ async function viewBookImport() {
   });
 
   paint();
-  return h('div', { class: 'card' }, h('div', { class: 'stack' },
+  return h('div', { class: 'card form-card' }, h('div', { class: 'stack' },
     h('h1', { class: 'h1' }, 'Загрузить несколько книг'),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Дисциплина или раздел (одна для всех)'), category,
       h('datalist', { id: 'import-cats' }, list.categories.map(c => h('option', { value: c })))),
