@@ -41,7 +41,7 @@ h1, h2, h3, p { margin: 0; }
   background:
     radial-gradient(760px 540px at 6% 102%, rgba(232, 119, 46, .14), transparent 70%),
     radial-gradient(860px 560px at 98% 4%, rgba(232, 119, 46, .10), transparent 70%),
-    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'><path d='M-80 760 C 260 620 520 820 860 660 S 1240 480 1520 560' fill='none' stroke='%23e8772e' stroke-width='2.5' stroke-dasharray='16 20' opacity='.32'/><path d='M-80 824 C 300 690 560 860 900 710 S 1260 540 1520 620' fill='none' stroke='%23e8772e' stroke-width='2' stroke-dasharray='4 16' opacity='.18'/></svg>") center bottom / cover no-repeat;
+    url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='none'><path d='M-120 880 C 280 720 620 900 980 760 S 1340 620 1580 690' fill='none' stroke='%23111a38' stroke-width='210' stroke-linecap='round' opacity='.9'/><path d='M-120 775 C 280 615 620 795 980 655 S 1340 515 1580 585' fill='none' stroke='%23e8772e' stroke-width='3' opacity='.3'/><path d='M-120 985 C 280 825 620 1005 980 865 S 1340 725 1580 795' fill='none' stroke='%23e8772e' stroke-width='3' opacity='.2'/><path d='M-120 880 C 280 720 620 900 980 760 S 1340 620 1580 690' fill='none' stroke='%23f6a464' stroke-width='5' stroke-dasharray='30 38' opacity='.5'/></svg>") center bottom / cover no-repeat;
 }
 .bg-art::before {
   content: ""; position: absolute; inset: -4px;
@@ -51,17 +51,6 @@ h1, h2, h3, p { margin: 0; }
   background-size: 28px 28px;
   -webkit-mask-image: radial-gradient(125% 95% at 50% 18%, #000 8%, transparent 76%);
   mask-image: radial-gradient(125% 95% at 50% 18%, #000 8%, transparent 76%);
-}
-.bg-art::after {
-  content: ""; position: absolute; right: -16vmin; top: 50%;
-  width: 92vmin; height: 92vmin; transform: translateY(-50%);
-  background: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect x='150' y='118' width='86' height='276' rx='14' fill='%23ffffff'/><path d='M236 161 H318 A79 79 0 0 1 318 319 H236' fill='none' stroke='%23ffffff' stroke-width='86'/></svg>") center / contain no-repeat;
-  opacity: .045;
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 38%);
-  mask-image: linear-gradient(90deg, transparent, #000 38%);
-}
-@media (max-width: 640px) {
-  .bg-art::after { right: -26vmin; width: 74vmin; height: 74vmin; opacity: .04; }
 }
 #app { position: relative; z-index: 1; }
 
