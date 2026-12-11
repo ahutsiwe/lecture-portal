@@ -44,7 +44,9 @@ keytool -genkeypair -keystore release.keystore -storetype PKCS12 -alias lectures
 
 **Если сборка падает с `Unsupported class file major version 69`** — Gradle 8.9 взял слишком новую Java (свежая Android Studio поставляется с Java 25). Нужен JDK 17: в Windows `set JAVA_HOME=C:\Program Files\Microsoft\jdk-17.0.21.103-hotspot`, в Linux/macOS `export JAVA_HOME=/путь/к/jdk-17`.
 
-Все параметры сборки: `SERVER_URL`, `APP_NAME` (подпись под значком, по умолчанию «Лекции»), `APP_ID` (идентификатор приложения, по умолчанию `app.lecturelibrary`; менять только до первой раздачи), `VERSION_CODE`, `VERSION_NAME`, `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Их можно задать и переменными окружения.
+Все параметры сборки: `SERVER_URL`, `APP_NAME` (подпись под значком, по умолчанию «РАДОСТ»), `APP_ID` (идентификатор приложения, по умолчанию `app.lecturelibrary`; менять только до первой раздачи), `VERSION_CODE`, `VERSION_NAME`, `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. Их можно задать и переменными окружения.
+
+Знак и иконки описаны в `docs/BRAND.md`. Лаунчер-иконки лежат в `app/src/main/res` (`mipmap-*`), adaptive foreground — `drawable-nodpi/ic_launcher_foreground.png`. Если меняете логотип, пересоберите APK: страница внутри обновится сама с сервера, а иконка на телефоне — только с новой сборкой.
 
 **Проверка с эмулятором.** Запустите сервер на компьютере (`python3 server.py --demo`), соберите с `-PSERVER_URL=http://10.0.2.2:8080` и запустите в эмуляторе Android Studio: `10.0.2.2` — это ваш компьютер, и для него (только для него) приложение разрешает обычный `http`. Для любого другого адреса сборка с `http://` теперь сразу остановится с ошибкой: на телефоне она всё равно не заработает.
 

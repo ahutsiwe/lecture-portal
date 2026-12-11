@@ -71,4 +71,5 @@
 - `static/manifest.webmanifest` — имя, короткое имя, иконки.
 - Экран входа — знак, надпись «РАДОСТ», название портала и учебное заведение.
 - Шапка сайта и Android-оболочка — тот же знак.
+- Приложение: лаунчер-иконки в `android/app/src/main/res` (`mipmap-*`, adaptive `drawable-nodpi/ic_launcher_foreground.png`), имя `APP_NAME=РАДОСТ`. Исходник — `static/icon.svg`; после замены иконок APK нужно пересобрать.
 - Документация и презентации — знак из `icon.svg`, палитра из таблицы.

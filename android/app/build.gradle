@@ -21,7 +21,7 @@ if (!serverUrl.startsWith('https://') && !(serverHost == '10.0.2.2' || serverHos
     throw new GradleException("SERVER_URL должен начинаться с https:// (http разрешён только для 10.0.2.2 и localhost), сейчас: " + serverUrl)
 }
 
-def appName = setting('APP_NAME', 'Лекции')
+def appName = setting('APP_NAME', 'РАДОСТ')
 if (!(appName ==~ /^[\p{L}\p{N} ._-]{1,30}$/)) {
     throw new GradleException("APP_NAME: только буквы, цифры, пробел, точка, дефис и подчёркивание, до 30 символов")
 }
