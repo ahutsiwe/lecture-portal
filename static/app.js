@@ -290,6 +290,7 @@ function showLogin(message) {
       h('button', { class: mode !== 'student' ? 'active' : '', role: 'tab', onclick: () => { mode = 'teacher'; paint(); } }, icon('school'), 'Преподаватель'));
     const head = [
       h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      h('div', { class: 'brand-kicker' }, 'РАДОСТ'),
       h('h1', { class: 'h1' }, cfg.title),
       h('p', { class: 'sub' }, cfg.org || 'Лекции в любое время'),
       seg,

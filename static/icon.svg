@@ -1,17 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="РАДОСТ — Библиотека лекций">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#16204a"/>
       <stop offset="1" stop-color="#0b1021"/>
     </linearGradient>
-    <linearGradient id="ac" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f39a58"/>
-      <stop offset="1" stop-color="#e0661d"/>
+    <linearGradient id="ac" x1="0" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#f6a464"/>
+      <stop offset="1" stop-color="#d9611a"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" fill="url(#bg)"/>
-  <rect x="92" y="130" width="328" height="204" rx="36" fill="url(#ac)"/>
-  <path d="M232 187l76 45-76 45z" fill="#fff"/>
-  <rect x="132" y="372" width="248" height="22" rx="11" fill="#fff" opacity=".9"/>
-  <rect x="172" y="414" width="168" height="16" rx="8" fill="#fff" opacity=".45"/>
+  <!-- Ножка буквы «Р»: одновременно дорога -->
+  <rect x="150" y="118" width="86" height="276" rx="14" fill="url(#ac)"/>
+  <!-- Просвет буквы: кольцо справа -->
+  <path d="M236 161 H318 A79 79 0 0 1 318 319 H236" fill="none" stroke="url(#ac)" stroke-width="86"/>
+  <!-- Кнопка воспроизведения в просвете -->
+  <path d="M272 206 L272 274 L334 240 Z" fill="#eef1fb"/>
+  <!-- Дорожная разметка в ножке -->
+  <path d="M193 152 V366" fill="none" stroke="#eef1fb" stroke-width="10" stroke-linecap="round" stroke-dasharray="18 24" opacity=".95"/>
 </svg>

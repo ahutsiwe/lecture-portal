@@ -11,6 +11,7 @@
 | Выложить в интернет (Docker, HTTPS, резервные копии) | `docs/DEPLOY.md` |
 | Собрать приложение для Android | `android/README.md` |
 | Цели, решения, план, факты о платформах | `docs/PROJECT.md` |
+| Фирменный стиль, логотип, палитра | `docs/BRAND.md` |
 | Правила для Claude Code | `CLAUDE.md` |
 
 ## Запуск
