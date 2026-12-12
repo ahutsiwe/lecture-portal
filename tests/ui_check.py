@@ -430,6 +430,7 @@ def run(srv):
         page.on("dialog", lambda d: d.accept())
         page.get_by_role("button", name="Преподаватели").click()
         page.get_by_text("Тестов Т.Т.").wait_for()
+        check(page.evaluate("document.documentElement.scrollWidth") <= 360, "преподаватели: нет горизонтальной прокрутки")
         page.locator(".item", has_text="Тестов Т.Т.").get_by_role("button", name="Отключить").click()
         page.wait_for_timeout(600)
         check(page.locator(".item", has_text="Тестов Т.Т.").count() == 0, "отключённый преподаватель скрыт из списка")

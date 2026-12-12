@@ -387,4 +387,22 @@ a.card.book-card { display: flex; gap: 14px; align-items: flex-start; }
   .admin-group .grow { grid-area: text; }
   .admin-group .code-chip { grid-area: code; justify-self: start; font-size: 15px; letter-spacing: 1.5px; padding: 6px 10px; }
   .admin-group .actions { grid-area: actions; justify-self: end; }
+
+  /* Преподаватель в админке: имя, ключ и метаданные — слева, кнопки — отдельной строкой */
+  .admin-user {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "ava name" "key key" "meta meta" "actions actions";
+    column-gap: 12px;
+    row-gap: 7px;
+    align-items: center;
+  }
+  .admin-user .avatar { grid-area: ava; }
+  .admin-user .grow { display: contents; }
+  .admin-user .grow .t { grid-area: name; }
+  .admin-user .grow .row { grid-area: key; }
+  .admin-user .grow .meta { grid-area: meta; }
+  .admin-user .code-chip { justify-self: start; font-size: 15px; letter-spacing: 1.5px; padding: 6px 10px; white-space: nowrap; }
+  .admin-user .actions { grid-area: actions; justify-content: flex-start; }
+  .admin-user .actions .btn { flex: 0 0 auto; }
 }

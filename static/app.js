@@ -1330,7 +1330,7 @@ async function viewAdmin() {
         : 'Отключённые скрыты. Их можно показать и включить обратно.'),
       h('button', { class: 'btn btn-sm', onclick: () => { showInactive = !showInactive; paint(); } },
         showInactive ? 'Скрыть отключённых' : 'Показать отключённых' + (hidden ? ' (' + hidden + ')' : '')));
-    const list = h('div', { class: 'card' }, visible.length ? visible.map(u => h('div', { class: 'item' },
+    const list = h('div', { class: 'card' }, visible.length ? visible.map(u => h('div', { class: 'item admin-user' },
       h('div', { class: 'avatar sm' }, initials(u.full_name)),
       h('div', { class: 'grow' },
         h('div', { class: 't' }, u.full_name),
