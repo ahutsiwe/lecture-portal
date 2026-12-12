@@ -372,6 +372,20 @@ class PortalTests(unittest.TestCase):
         self.assertIsInstance(s["recent_logins"], list)
         self.assertGreaterEqual(s["audit"], 1)
 
+    def test_teacher_delete_only_without_materials(self):
+        t = self.make_teacher("Удаляем У.У.")
+        r = self.admin.req("DELETE", "/api/admin/users/%d" % t.uid)
+        self.assertEqual(r.status, 200, r.data)
+        users = self.admin.get("/api/admin/users")["users"]
+        self.assertFalse(any(u["id"] == t.uid for u in users))
+        entries = self.admin.get("/api/admin/audit?limit=200")["entries"]
+        self.assertTrue(any(e["action"] == "teacher.deleted" and "Удаляем" in e["details"] for e in entries))
+        # у преподавателя с лекциями удаление запрещено
+        self.assertEqual(self.admin.req("DELETE", "/api/admin/users/%d" % self.t1.uid).status, 409)
+        # чужие и гости не могут удалять
+        self.assertEqual(self.t2.req("DELETE", "/api/admin/users/%d" % self.t1.uid).status, 403)
+        self.assertEqual(Client(self.port).req("DELETE", "/api/admin/users/%d" % self.t1.uid).status, 401)
+
     def test_logout(self):
         s = Client(self.port)
         s.post("/api/login/student", {"code": self.ga["code"]})

@@ -1440,10 +1440,11 @@ def delete_group(h, gid):
 
 def user_json(u):
     return {"id": u["id"], "full_name": u["full_name"], "role": u["role"], "key": fmt_key(u["access_key"]),
-            "active": bool(u["active"]), "lectures": u["lectures"]}
+            "active": bool(u["active"]), "lectures": u["lectures"], "books": u["books"]}
 
 
-USER_SELECT = ("SELECT u.*, (SELECT COUNT(*) FROM lectures l WHERE l.teacher_id=u.id) AS lectures FROM users u")
+USER_SELECT = ("SELECT u.*, (SELECT COUNT(*) FROM lectures l WHERE l.teacher_id=u.id) AS lectures, "
+               "(SELECT COUNT(*) FROM books b WHERE b.added_by=u.id) AS books FROM users u")
 
 
 @route("GET", r"/api/admin/users", auth="admin")
@@ -1498,6 +1499,24 @@ def update_user(h, uid):
         log_audit(conn, h.ctx, "teacher.enabled" if d["active"] else "teacher.disabled",
                   ("Включён" if d["active"] else "Отключён") + " преподаватель %s" % t["full_name"], "user", int(uid))
     return {"user": user_json(u)}
+
+
+@route("DELETE", r"/api/admin/users/(\d+)", auth="admin")
+def delete_user(h, uid):
+    with db() as conn:
+        t = conn.execute("SELECT * FROM users WHERE id=? AND role='teacher'", (int(uid),)).fetchone()
+        if not t:
+            raise ApiError(404, "Преподаватель не найден")
+        lectures = conn.execute("SELECT COUNT(*) FROM lectures WHERE teacher_id=?", (int(uid),)).fetchone()[0]
+        books = conn.execute("SELECT COUNT(*) FROM books WHERE added_by=?", (int(uid),)).fetchone()[0]
+        if lectures or books:
+            raise ApiError(409, "У преподавателя есть материалы: лекций %d, книг %d. Удалить нельзя, пока они "
+                               "не удалены или не переданы. Можно отключить — вход закроется, материалы останутся."
+                           % (lectures, books), "has_content")
+        conn.execute("DELETE FROM sessions WHERE user_id=?", (int(uid),))
+        conn.execute("DELETE FROM users WHERE id=?", (int(uid),))
+        log_audit(conn, h.ctx, "teacher.deleted", "Удалён преподаватель %s" % t["full_name"], "user", int(uid))
+    return {"ok": True}
 
 
 @route("POST", r"/api/admin/integration-key", auth="admin")

@@ -1237,6 +1237,7 @@ async function copyText(text) {
 
 async function viewAdmin() {
   let tab = 'groups';
+  let showInactive = false;   // в списке преподавателей по умолчанию только активные
   const body = h('div', { class: 'stack' });
   const seg = h('div', { class: 'seg admin-seg' });
   const head = h('div', { class: 'hero admin-hero' },
@@ -1321,21 +1322,34 @@ async function viewAdmin() {
       h('h2', { class: 'h2' }, 'Новый преподаватель'),
       h('div', { class: 'row' }, fio, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Добавить преподавателя' }, icon('plus'))),
       h('div', { class: 'hint' }, 'Личный ключ создаётся автоматически и всегда виден здесь. ФИО пишите так же, как в расписании (например, Гайко Ю.М.) — тогда лекции потом привяжутся к парам.'));
-    const list = h('div', { class: 'card' }, users.length ? users.map(u => h('div', { class: 'item' },
+    const visible = users.filter(u => showInactive || u.active);
+    const hidden = users.length - visible.length;
+    const filter = h('div', { class: 'card row between wrap' },
+      h('div', { class: 'hint' }, showInactive
+        ? 'Показаны все преподаватели, включая отключённых.'
+        : 'Отключённые скрыты. Их можно показать и включить обратно.'),
+      h('button', { class: 'btn btn-sm', onclick: () => { showInactive = !showInactive; paint(); } },
+        showInactive ? 'Скрыть отключённых' : 'Показать отключённых' + (hidden ? ' (' + hidden + ')' : '')));
+    const list = h('div', { class: 'card' }, visible.length ? visible.map(u => h('div', { class: 'item' },
       h('div', { class: 'avatar sm' }, initials(u.full_name)),
       h('div', { class: 'grow' },
         h('div', { class: 't' }, u.full_name),
         h('div', { class: 'row wrap' },
           h('button', { class: 'code-chip', title: 'Нажмите, чтобы скопировать', onclick: () => copyText(u.key) }, u.key),
           !u.active ? h('span', { class: 'pill warn' }, 'отключён') : null),
-        h('div', { class: 'meta' }, u.lectures + ' ' + plural(u.lectures, 'лекция', 'лекции', 'лекций'))),
+        h('div', { class: 'meta' }, u.lectures + ' ' + plural(u.lectures, 'лекция', 'лекции', 'лекций')
+          + ' · ' + (u.books || 0) + ' ' + plural(u.books || 0, 'книга', 'книги', 'книг'))),
       h('div', { class: 'actions' },
         h('button', { class: 'btn btn-sm btn-icon', 'aria-label': 'Новый ключ', title: 'Новый ключ', onclick: async () => {
           if (!confirm('Выдать новый ключ для ' + u.full_name + '? Старый перестанет работать, преподаватель будет выведен из системы.')) return;
           try { await api('POST', '/api/admin/users/' + u.id + '/key'); toast('Ключ обновлён'); paint(); } catch (e) { handleErr(e); }
         } }, icon('refresh')),
+        h('button', { class: 'btn btn-sm btn-icon btn-danger', 'aria-label': 'Удалить преподавателя', title: 'Удалить', onclick: async () => {
+          if (!confirm('Удалить преподавателя ' + u.full_name + '? Это необратимо. Если у него есть лекции или книги, удаление не пройдёт.')) return;
+          try { await api('DELETE', '/api/admin/users/' + u.id); toast('Преподаватель удалён'); paint(); } catch (e) { handleErr(e); }
+        } }, icon('trash')),
         h('button', { class: 'btn btn-sm' + (u.active ? ' btn-danger' : ''), onclick: async ev => {
-          if (u.active && !confirm('Отключить ' + u.full_name + '? Преподаватель сразу выйдет из системы.')) return;
+          if (u.active && !confirm('Отключить ' + u.full_name + '? Преподаватель сразу выйдет из системы. Его лекции и книги останутся.')) return;
           const btn = ev.currentTarget;
           btn.disabled = true;
           try { await api('PUT', '/api/admin/users/' + u.id, { active: !u.active }); paint(); }
@@ -1343,9 +1357,9 @@ async function viewAdmin() {
         } }, u.active ? 'Отключить' : 'Включить'))))
       : h('div', { class: 'empty' },
           h('div', { class: 'ico' }, icon('school')),
-          h('div', { class: 'big' }, 'Преподавателей пока нет'),
-          'Добавьте первого выше.'));
-    return [seg, form, list];
+          h('div', { class: 'big' }, showInactive ? 'Преподавателей пока нет' : 'Активных преподавателей нет'),
+          showInactive ? 'Добавьте первого выше.' : 'Отключённые скрыты — нажмите «Показать отключённых».'));
+    return [seg, form, filter, list];
   }
 
   async function auditPanel() {
