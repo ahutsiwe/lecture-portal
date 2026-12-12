@@ -322,6 +322,56 @@ class PortalTests(unittest.TestCase):
         ids = [e["id"] for e in entries]
         self.assertEqual(ids, sorted(ids, reverse=True))  # новые записи сверху
 
+    def test_logins_are_logged_without_secrets(self):
+        t = self.make_teacher("Входов В.В.")
+        key = t.key
+        s = Client(self.port)
+        self.assertEqual(s.post("/api/login/student", {"code": self.gb["code"]}).status, 200)
+        entries = self.admin.get("/api/admin/audit?limit=500")["entries"]
+        actions = [e["action"] for e in entries]
+        for want in ("admin.login", "teacher.login", "student.login"):
+            self.assertIn(want, actions, want)
+        teacher = next(e for e in entries if e["action"] == "teacher.login" and "Входов" in e["details"])
+        self.assertEqual(teacher["actor"]["role"], "teacher")
+        self.assertIn("Входов", teacher["actor"]["name"])
+        student = next(e for e in entries if e["action"] == "student.login" and "381 П" in e["details"])
+        self.assertEqual(student["actor"]["role"], "student")
+        blob = json.dumps(entries, ensure_ascii=False)
+        for secret in (key, key.replace("-", ""), ADMIN_PW, self.gb["code"]):
+            self.assertNotIn(secret, blob)
+
+    def test_failed_admin_login_is_logged_without_password(self):
+        bad = "WrongPass-987"
+        r = Client(self.port).post("/api/login/admin", {"login": "admin", "password": bad})
+        self.assertEqual(r.status, 401)
+        entries = self.admin.get("/api/admin/audit?limit=500")["entries"]
+        failed = next(e for e in entries if e["action"] == "admin.login_failed")
+        self.assertEqual(failed["actor"]["role"], "admin")
+        self.assertIn("admin", failed["details"])
+        self.assertNotIn(bad, json.dumps(entries, ensure_ascii=False))
+
+    def test_stats_is_admin_only_and_has_counts(self):
+        self.assertEqual(Client(self.port).get("/api/admin/stats").status, 401)
+        self.assertEqual(self.sa.get("/api/admin/stats").status, 403)
+        self.assertEqual(self.t1.get("/api/admin/stats").status, 403)
+        r = self.admin.get("/api/admin/stats")
+        self.assertEqual(r.status, 200)
+        s = r.data
+        self.assertGreaterEqual(s["groups"], 2)
+        self.assertGreaterEqual(s["teachers"]["total"], 2)
+        self.assertGreaterEqual(s["teachers"]["active"], 2)
+        self.assertGreaterEqual(s["lectures"]["total"], 1)
+        self.assertGreaterEqual(s["files"]["total"], 2)
+        self.assertGreaterEqual(s["files"]["bytes"], len(PDF) + len(MP4))
+        for role in ("admin", "teacher", "student"):
+            self.assertIn(role, s["logins"]["total"])
+            self.assertIn(role, s["logins"]["week"])
+            self.assertGreaterEqual(s["logins"]["total"][role], 1)
+        self.assertIsInstance(s["top_lectures"], list)
+        self.assertIsInstance(s["top_subjects"], list)
+        self.assertIsInstance(s["recent_logins"], list)
+        self.assertGreaterEqual(s["audit"], 1)
+
     def test_logout(self):
         s = Client(self.port)
         s.post("/api/login/student", {"code": self.ga["code"]})

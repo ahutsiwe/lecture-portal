@@ -760,6 +760,8 @@ def login_student(h):
             raise ApiError(401, "Неверный код группы")
         token = create_session(conn, "student", STUDENT_SESSION_TTL, group_id=g["id"])
         ctx = {"role": "student", "group": dict(g)}
+        log_audit(conn, None, "student.login", "Вход студента группы «%s»" % g["name"],
+                  "group", g["id"], actor_name=g["name"], actor_role="student")
     h.set_cookie(token, STUDENT_SESSION_TTL)
     return me_payload(ctx)
 
@@ -775,13 +777,21 @@ def login_teacher(h):
     key = norm_key(d.get("key", ""))
     if not key:
         raise ApiError(400, "Ключ состоит из 8 латинских букв и цифр, например K7M2-9QXA")
+    failed = False
     with db() as conn:
         u = conn.execute("SELECT * FROM users WHERE access_key=? AND role='teacher'", (key,)).fetchone()
         if not (u and u["active"]):
-            staff_ip_limiter.fail(ip)
-            raise ApiError(401, "Неверный ключ")
-        token = create_session(conn, "teacher", STAFF_SESSION_TTL, user_id=u["id"])
-        ctx = {"role": "teacher", "user": dict(u)}
+            failed = True
+        else:
+            token = create_session(conn, "teacher", STAFF_SESSION_TTL, user_id=u["id"])
+            ctx = {"role": "teacher", "user": dict(u)}
+            log_audit(conn, ctx, "teacher.login", "Вход преподавателя %s" % u["full_name"], "user", u["id"])
+    if failed:
+        staff_ip_limiter.fail(ip)
+        with db() as conn:
+            log_audit(conn, None, "teacher.login_failed", "Неудачный вход по ключу, IP %s" % ip,
+                      actor_name="Неизвестный ключ", actor_role="teacher")
+        raise ApiError(401, "Неверный ключ")
     h.set_cookie(token, STAFF_SESSION_TTL)
     return me_payload(ctx)
 
@@ -799,16 +809,24 @@ def login_admin(h):
         if wait:
             raise ApiError(429, "Слишком много попыток. Повторите через %s" % fmt_wait(wait), "rate_limited",
                            [("Retry-After", str(wait))])
+    failed = False
     with db() as conn:
         u = conn.execute("SELECT * FROM users WHERE login=? AND role='admin'", (login,)).fetchone()
         ok = verify_password(pw, u["pw_hash"] if u else DUMMY_HASH)
         if not (u and ok and u["active"]):
-            staff_ip_limiter.fail(ip)
-            staff_login_limiter.fail(login)
-            raise ApiError(401, "Неверный логин или пароль")
-        staff_login_limiter.reset(login)
-        token = create_session(conn, u["role"], STAFF_SESSION_TTL, user_id=u["id"])
-        ctx = {"role": u["role"], "user": dict(u)}
+            failed = True
+        else:
+            staff_login_limiter.reset(login)
+            token = create_session(conn, u["role"], STAFF_SESSION_TTL, user_id=u["id"])
+            ctx = {"role": u["role"], "user": dict(u)}
+            log_audit(conn, ctx, "admin.login", "Вход администратора %s" % u["login"], "user", u["id"])
+    if failed:
+        staff_ip_limiter.fail(ip)
+        staff_login_limiter.fail(login)
+        with db() as conn:
+            log_audit(conn, None, "admin.login_failed", "Неудачный вход в админку: %s, IP %s" % (login, ip),
+                      actor_name=login, actor_role="admin")
+        raise ApiError(401, "Неверный логин или пароль")
     h.set_cookie(token, STAFF_SESSION_TTL)
     return me_payload(ctx)
 
@@ -1506,6 +1524,66 @@ def list_audit(h):
     with db() as conn:
         rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
     return {"entries": [audit_json(r) for r in rows]}
+
+
+# ----- статистика (только администратор) ---------------------------------
+@route("GET", r"/api/admin/stats", auth="admin")
+def admin_stats(h):
+    week = now() - 7 * 86400
+    with db() as conn:
+        groups = conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0]
+        teachers, teachers_active = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(active),0) FROM users WHERE role='teacher'").fetchone()
+        lectures, views = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(views),0) FROM lectures").fetchone()
+        books = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        files, files_size = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(size),0) FROM files").fetchone()
+        book_files, book_files_size = conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(COALESCE(size,0)),0) FROM books WHERE stored_name IS NOT NULL").fetchone()
+        audit_total = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
+
+        groups_week = conn.execute("SELECT COUNT(*) FROM groups WHERE created_at>=?", (week,)).fetchone()[0]
+        teachers_week = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE role='teacher' AND created_at>=?", (week,)).fetchone()[0]
+        lectures_week = conn.execute("SELECT COUNT(*) FROM lectures WHERE created_at>=?", (week,)).fetchone()[0]
+        books_week = conn.execute("SELECT COUNT(*) FROM books WHERE created_at>=?", (week,)).fetchone()[0]
+
+        def logins(action, since=None):
+            sql = "SELECT COUNT(*) FROM audit_log WHERE action=?"
+            args = [action]
+            if since is not None:
+                sql += " AND created_at>=?"
+                args.append(since)
+            return conn.execute(sql, args).fetchone()[0]
+
+        roles = ("admin", "teacher", "student")
+        by_role = {r: logins(r + ".login") for r in roles}
+        by_role_week = {r: logins(r + ".login", week) for r in roles}
+
+        top_lectures = [dict(r) for r in conn.execute(
+            "SELECT id, title, subject, views FROM lectures ORDER BY views DESC, id DESC LIMIT 5")]
+        top_subjects = [dict(r) for r in conn.execute(
+            "SELECT subject, COUNT(*) AS lectures, COALESCE(SUM(views),0) AS views "
+            "FROM lectures GROUP BY subject ORDER BY lectures DESC, subject LIMIT 5")]
+        recent_logins = [dict(r) for r in conn.execute(
+            "SELECT actor_name, actor_role, created_at FROM audit_log "
+            "WHERE action IN ('admin.login','teacher.login','student.login') "
+            "ORDER BY id DESC LIMIT 10")]
+
+    return {
+        "groups": groups,
+        "teachers": {"total": teachers, "active": teachers_active},
+        "lectures": {"total": lectures, "views": views, "new_7d": lectures_week},
+        "books": {"total": books, "new_7d": books_week},
+        "files": {"total": files + book_files, "bytes": files_size + book_files_size},
+        "audit": audit_total,
+        "new_7d": {"groups": groups_week, "teachers": teachers_week},
+        "logins": {"total": by_role, "week": by_role_week},
+        "top_lectures": top_lectures,
+        "top_subjects": top_subjects,
+        "recent_logins": recent_logins,
+    }
 
 
 # ----- интеграция с расписанием ----------------------------------------

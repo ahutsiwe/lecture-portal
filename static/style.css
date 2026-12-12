@@ -350,3 +350,41 @@ a.card.book-card { display: flex; gap: 14px; align-items: flex-start; }
 @media (min-width: 1200px) {
   .screen { max-width: 1200px; }
 }
+
+/* --- статистика и вкладки админки ------------------------------------- */
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.stat { background: linear-gradient(180deg, var(--card2), var(--card)); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 8px 24px rgba(0, 0, 0, .12); }
+.stat .k { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
+.stat .k svg { width: 16px; height: 16px; color: var(--accent2); }
+.stat .v { font-size: 28px; font-weight: 800; line-height: 1.05; color: var(--text); }
+.stat .s { color: var(--muted); font-size: 12px; }
+.stats-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+.stat-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.stat-row:last-child { border-bottom: 0; }
+.stat-row span { color: var(--muted); min-width: 0; }
+.stat-row b { color: var(--text); white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .admin-seg { display: grid; grid-template-columns: 1fr 1fr; }
+  .admin-seg button { justify-content: flex-start; padding-left: 12px; }
+}
+@media (max-width: 520px) {
+  .stats-grid { grid-template-columns: 1fr 1fr; }
+  .stat .v { font-size: 22px; }
+}
+
+/* Группа в админке на узком экране: код и кнопки — на отдельной строке */
+@media (max-width: 560px) {
+  .admin-group {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "ico text" "code actions";
+    column-gap: 12px;
+    row-gap: 9px;
+    align-items: center;
+  }
+  .admin-group .item-ico { grid-area: ico; }
+  .admin-group .grow { grid-area: text; }
+  .admin-group .code-chip { grid-area: code; justify-self: start; font-size: 15px; letter-spacing: 1.5px; padding: 6px 10px; }
+  .admin-group .actions { grid-area: actions; justify-self: end; }
+}

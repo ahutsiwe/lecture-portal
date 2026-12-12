@@ -54,12 +54,14 @@ public class MainActivity extends Activity {
     private WebChromeClient.CustomViewCallback customViewCallback;
     private ValueCallback<Uri[]> fileCallback;                // выбор файла (преподаватель прикрепляет к лекции)
     private final Set<Long> downloads = new HashSet<>();      // скачивания, начатые из приложения
+    private final Set<Long> updates = new HashSet<>();        // из них — обновления самого приложения (APK)
 
     // Файл скачан — открываем его в подходящей программе (PDF-просмотрщик и т. п.)
     private final BroadcastReceiver onDownloadDone = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L);
+            boolean isApk = updates.remove(id);
             if (!downloads.remove(id)) {
                 return;
             }
@@ -69,13 +71,17 @@ public class MainActivity extends Activity {
                 toast(R.string.download_failed);
                 return;
             }
+            if (isApk) {
+                toast(R.string.update_ready);
+            }
             Intent view = new Intent(Intent.ACTION_VIEW);
-            view.setDataAndType(uri, dm.getMimeTypeForDownloadedFile(id));
+            view.setDataAndType(uri, isApk ? "application/vnd.android.package-archive"
+                    : dm.getMimeTypeForDownloadedFile(id));
             view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             try {
                 startActivity(view);
             } catch (ActivityNotFoundException e) {
-                toast(R.string.no_viewer);
+                toast(isApk ? R.string.update_no_installer : R.string.no_viewer);
             }
         }
     };
@@ -154,10 +160,12 @@ public class MainActivity extends Activity {
 
         web.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
             Uri u = Uri.parse(url);
-            if (!isOwn(u) || "/download/app.apk".equals(u.getPath())) {
-                openExternal(u);   // APK обновления и чужие адреса — в браузер
+            if (!isOwn(u)) {
+                openExternal(u);   // чужие адреса — в браузер
+            } else if ("/download/app.apk".equals(u.getPath())) {
+                startDownload(url, userAgent, contentDisposition, "application/vnd.android.package-archive", true);
             } else {
-                startDownload(url, userAgent, contentDisposition, mimeType);
+                startDownload(url, userAgent, contentDisposition, mimeType, false);
             }
         });
 
@@ -215,7 +223,7 @@ public class MainActivity extends Activity {
         }
         if (isOwn(u)) {
             if ("/download/app.apk".equals(u.getPath())) {
-                openExternal(u);
+                startDownload(u.toString(), null, null, "application/vnd.android.package-archive", true);
                 return true;
             }
             return false;
@@ -244,7 +252,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void startDownload(String url, String userAgent, String disposition, String mime) {
+    private void startDownload(String url, String userAgent, String disposition, String mime, boolean isApk) {
         try {
             String name = fileName(url, disposition, mime);
             DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
@@ -262,8 +270,12 @@ public class MainActivity extends Activity {
             r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             r.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name);
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            downloads.add(dm.enqueue(r));
-            toast(R.string.download_started);
+            long id = dm.enqueue(r);
+            downloads.add(id);
+            if (isApk) {
+                updates.add(id);
+            }
+            toast(isApk ? R.string.update_started : R.string.download_started);
         } catch (RuntimeException e) {
             toast(R.string.download_failed);
         }

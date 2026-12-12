@@ -51,6 +51,7 @@ const ICONS = {
   phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  chart: '<path d="M3 21h18"/><path d="M6 21V11M11 21V5M16 21v-8M21 21V8"/>',
 };
 
 function icon(name) {
@@ -1237,7 +1238,7 @@ async function copyText(text) {
 async function viewAdmin() {
   let tab = 'groups';
   const body = h('div', { class: 'stack' });
-  const seg = h('div', { class: 'seg' });
+  const seg = h('div', { class: 'seg admin-seg' });
   const head = h('div', { class: 'hero admin-hero' },
     h('div', { class: 'hero-kicker' }, 'РАДОСТ · УПРАВЛЕНИЕ'),
     h('h1', { class: 'hero-title' }, 'Админка'),
@@ -1247,7 +1248,8 @@ async function viewAdmin() {
     seg.replaceChildren(
       h('button', { class: tab === 'groups' ? 'active' : '', onclick: () => { tab = 'groups'; paint(); } }, icon('users'), 'Группы'),
       h('button', { class: tab === 'users' ? 'active' : '', onclick: () => { tab = 'users'; paint(); } }, icon('school'), 'Преподаватели'),
-      h('button', { class: tab === 'audit' ? 'active' : '', onclick: () => { tab = 'audit'; paint(); } }, icon('list'), 'Журнал'));
+      h('button', { class: tab === 'audit' ? 'active' : '', onclick: () => { tab = 'audit'; paint(); } }, icon('list'), 'Журнал'),
+      h('button', { class: tab === 'stats' ? 'active' : '', onclick: () => { tab = 'stats'; paint(); } }, icon('chart'), 'Статистика'));
   }
 
   let paintSeq = 0;   // ответ устаревшей вкладки не должен перерисовать текущую
@@ -1256,7 +1258,10 @@ async function viewAdmin() {
     const seq = ++paintSeq;
     body.replaceChildren(h('div', { class: 'loading' }, 'Загрузка…'));
     try {
-      const nodes = tab === 'groups' ? await groupsPanel() : tab === 'users' ? await usersPanel() : await auditPanel();
+      const nodes = tab === 'groups' ? await groupsPanel()
+        : tab === 'users' ? await usersPanel()
+        : tab === 'audit' ? await auditPanel()
+        : await statsPanel();
       if (seq === paintSeq) body.replaceChildren(...nodes);
     } catch (e) {
       if (seq !== paintSeq) return;
@@ -1277,7 +1282,7 @@ async function viewAdmin() {
       try { await api('POST', '/api/admin/groups', { name: name.value }); toast('Группа создана'); paint(); }
       catch (e) { if (ev.submitter) ev.submitter.disabled = false; handleErr(e); }
     } }, name, h('button', { class: 'btn btn-primary', type: 'submit', 'aria-label': 'Создать группу' }, icon('plus')));
-    const list = h('div', { class: 'card' }, groups.length ? groups.map(g => h('div', { class: 'item' },
+    const list = h('div', { class: 'card' }, groups.length ? groups.map(g => h('div', { class: 'item admin-group' },
       h('div', { class: 'item-ico' }, icon('users')),
       h('div', { class: 'grow' },
         h('div', { class: 't' }, g.name),
@@ -1345,14 +1350,74 @@ async function viewAdmin() {
 
   async function auditPanel() {
     const { entries } = await api('GET', '/api/admin/audit?limit=200');
-    const actorRole = r => r === 'admin' ? 'администратор' : r === 'teacher' ? 'преподаватель' : 'система';
+    const actorRole = r => r === 'admin' ? 'администратор' : r === 'teacher' ? 'преподаватель' : r === 'student' ? 'студент' : 'система';
     const list = h('div', { class: 'card' }, entries.length ? entries.map(e => h('div', { class: 'item' },
       h('div', { class: 'grow' },
         h('div', { class: 't' }, e.details),
         h('div', { class: 'meta' }, (e.actor.name || '—') + ' · ' + actorRole(e.actor.role) + ' · ' + fmtDateTime(e.created_at)))))
-      : h('div', { class: 'empty' }, 'Записей пока нет. Здесь появятся действия: выпуск ключей и кодов, удаление лекций и книг и другие.'));
+      : h('div', { class: 'empty' }, 'Записей пока нет. Здесь появятся входы в админку и по ключам, выпуск ключей и кодов, удаление лекций и книг и другие действия.'));
     return [seg, h('div', { class: 'card stack' }, h('h2', { class: 'h2' }, 'Журнал действий'),
       h('div', { class: 'hint' }, 'Показаны последние 200 действий, новые сверху. Сами ключи, коды групп и пароли в журнал не записываются — только факт действия.')), list];
+  }
+
+  async function statsPanel() {
+    const s = await api('GET', '/api/admin/stats');
+    const loginTotal = s.logins.week.admin + s.logins.week.teacher + s.logins.week.student;
+    const allTotal = s.logins.total.admin + s.logins.total.teacher + s.logins.total.student;
+    const roleName = r => r === 'admin' ? 'Администраторы' : r === 'teacher' ? 'Преподаватели' : 'Студенты';
+    const roleOne = r => r === 'admin' ? 'администратор' : r === 'teacher' ? 'преподаватель' : r === 'student' ? 'студент' : 'система';
+
+    const stat = (label, value, sub, ico) => h('div', { class: 'stat' },
+      h('div', { class: 'k' }, icon(ico), label),
+      h('div', { class: 'v' }, String(value)),
+      h('div', { class: 's' }, sub));
+    const row = (label, value) => h('div', { class: 'stat-row' }, h('span', {}, label), h('b', {}, String(value)));
+
+    const cards = h('div', { class: 'stats-grid' },
+      stat('Группы', s.groups, 'всего', 'users'),
+      stat('Преподаватели', s.teachers.active, 'из ' + s.teachers.total + ' активны', 'school'),
+      stat('Лекции', s.lectures.total, 'просмотров: ' + s.lectures.views, 'play'),
+      stat('Книги', s.books.total, 'в каталоге', 'book'),
+      stat('Файлы', s.files.total, fmtSize(s.files.bytes), 'file'),
+      stat('Входы за 7 дней', loginTotal, 'всего за всё время: ' + allTotal, 'key'));
+
+    const loginCard = h('div', { class: 'card stack' },
+      h('h2', { class: 'h2' }, 'Входы за 7 дней'),
+      ...['admin', 'teacher', 'student'].map(r => row(roleName(r), s.logins.week[r])),
+      h('div', { class: 'hint' }, 'Всего записей в журнале: ' + s.audit + '. Ключи, коды и пароли не записываются.'));
+
+    const newCard = h('div', { class: 'card stack' },
+      h('h2', { class: 'h2' }, 'Добавлено за 7 дней'),
+      row('Лекции', s.lectures.new_7d),
+      row('Книги', s.books.new_7d),
+      row('Группы', s.new_7d.groups),
+      row('Преподаватели', s.new_7d.teachers));
+
+    const topCard = h('div', { class: 'card stack' },
+      h('h2', { class: 'h2' }, 'Популярные лекции'),
+      s.top_lectures.length ? s.top_lectures.map(l => h('div', { class: 'item' },
+        h('div', { class: 'grow' },
+          h('div', { class: 't' }, l.title),
+          h('div', { class: 'meta' }, l.subject)),
+        h('span', { class: 'pill' }, l.views + ' ' + plural(l.views, 'просмотр', 'просмотра', 'просмотров'))))
+        : h('div', { class: 'empty' }, 'Пока нет лекций.'));
+
+    const subjectCard = h('div', { class: 'card stack' },
+      h('h2', { class: 'h2' }, 'Предметы'),
+      h('div', { class: 'hint' }, 'Лекции · просмотры'),
+      s.top_subjects.length ? s.top_subjects.map(x => h('div', { class: 'stat-row' },
+        h('span', {}, x.subject), h('b', {}, x.lectures + ' · ' + x.views)))
+        : h('div', { class: 'empty' }, 'Пока нет данных.'));
+
+    const recentCard = h('div', { class: 'card stack' },
+      h('h2', { class: 'h2' }, 'Последние входы'),
+      s.recent_logins.length ? s.recent_logins.map(e => h('div', { class: 'item' },
+        h('div', { class: 'grow' },
+          h('div', { class: 't' }, e.actor_name || '—'),
+          h('div', { class: 'meta' }, roleOne(e.actor_role) + ' · ' + fmtDateTime(e.created_at)))))
+        : h('div', { class: 'empty' }, 'Входов пока не было.'));
+
+    return [seg, cards, h('div', { class: 'stats-two' }, loginCard, newCard), topCard, subjectCard, recentCard];
   }
 
   paint();

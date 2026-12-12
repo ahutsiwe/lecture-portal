@@ -5,4 +5,7 @@
     <string name="download_failed">Не удалось скачать файл</string>
     <string name="no_viewer">Не нашлось приложения, чтобы открыть этот файл. Он сохранён в загрузках.</string>
     <string name="no_picker">Не удалось открыть выбор файла</string>
+    <string name="update_started">Скачивается обновление…</string>
+    <string name="update_ready">Обновление скачано. Подтвердите установку.</string>
+    <string name="update_no_installer">Не удалось открыть установщик. Разрешите установку приложений из этого источника в настройках.</string>
 </resources>
