@@ -100,6 +100,25 @@ def run(srv):
         page.wait_for_selector(".lecture")
         check(page.locator(".lecture").count() == 3, "студент видит 3 лекции своей группы")
         check("null" not in page.locator(".content").inner_text(), "в списке нет лишнего текста «null»")
+        check(page.locator(".new-pill").count() == 0, "первый вход: уже существующие лекции не помечены новыми")
+        page.select_option("select[aria-label='Сортировка лекций']", "title")
+        check(page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL", "Реляционная модель данных", "Сложность алгоритмов"],
+              "сортировка по названию расставляет лекции по алфавиту")
+        page.select_option("select[aria-label='Сортировка лекций']", "subject")
+        check(page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL", "Реляционная модель данных", "Сложность алгоритмов"],
+              "сортировка по предмету группирует лекции, внутри предмета сначала новые")
+        page.reload()
+        page.wait_for_selector(".lecture")
+        check(page.locator("select[aria-label='Сортировка лекций']").input_value() == "subject" and
+              page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL", "Реляционная модель данных", "Сложность алгоритмов"] and
+              page.locator(".new-pill").count() == 0,
+              "выбранная сортировка сохраняется после перезагрузки, пометки новых повторно не появляются")
+        page.evaluate("localStorage.setItem('lecture-last-visit', '1')")
+        page.reload()
+        page.wait_for_selector(".lecture")
+        check(page.locator(".new-pill").count() == 3 and "новых: 3" in page.locator(".hero-stat").inner_text(),
+              "лекции после прошлого визита помечены новыми и посчитаны в шапке")
+        page.select_option("select[aria-label='Сортировка лекций']", "date")
         page.screenshot(path=str(SHOTS / "02-list.png"))
 
         print("== синхронизация: лекция добавлена с другого устройства")
@@ -114,6 +133,8 @@ def run(srv):
                 break
             time.sleep(0.2)
         check(page.locator(".lecture").count() == 4, "новая лекция появилась в списке без перезагрузки")
+        check(page.locator(".lecture", has_text="Транзакции и индексы").locator(".new-pill").count() == 1 and page.locator(".new-pill").count() == 4,
+              "появившаяся при синхронизации лекция помечена новой, прежние пометки в этом сеансе сохранились")
         check("Транзакции и индексы" in page.locator("#toast").inner_text() or page.locator(".lecture h3", has_text="Транзакции").count() == 1,
               "студент увидел новую лекцию (уведомление или карточка)")
         page.fill("input[type=search]", "транзакц")

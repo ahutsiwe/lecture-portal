@@ -11,6 +11,44 @@ let loginMode = 'student';   // вкладка входа, на которой �
 let formDirty = false;       // в открытой форме есть несохранённые изменения
 let currentHash = location.hash || '#/';
 const filters = { q: '', subject: '', bq: '', bcat: '' };
+const LECTURE_SORT_KEY = 'lecture-sort';
+const LECTURE_VISIT_KEY = 'lecture-last-visit';
+const validLectureSorts = ['date', 'title', 'subject'];
+// localStorage может быть недоступно (например, в приватном режиме): сортировка не должна ломать портал
+function storageGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+function storageSet(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* без сохранения просто не запомним выбор */ } }
+let lectureSort = storageGet(LECTURE_SORT_KEY) || 'date';
+if (!validLectureSorts.includes(lectureSort)) lectureSort = 'date';
+const [storedVisitTs, storedVisitId] = String(storageGet(LECTURE_VISIT_KEY) || '').split(':').map(Number);
+// null — первый визит: тогда все лекции не помечаем новыми, а только запоминаем границу для следующего раза
+let lectureVisitCutoff = Number.isFinite(storedVisitTs) && storedVisitTs > 0 ? storedVisitTs : null;
+let lectureVisitCutoffId = Number.isFinite(storedVisitId) && storedVisitId > 0 ? storedVisitId : 0;
+let lectureVisitStoredCutoff = lectureVisitCutoff || 0;
+let lectureVisitStoredCutoffId = lectureVisitCutoffId;
+// Границу берём по времени сервера из самих лекций, а не по часам телефона:
+// иначе телефон с ушедшими вперёд часами мог бы спрятать пометку у следующих лекций.
+// Одной секунды мало — лекция может появиться в ту же секунду, что и предыдущая, — поэтому храним ещё и id.
+// Сама граница на время визита не двигается: пометки «Новая» не должны исчезать при возврате в список.
+function isNewLecture(l) {
+  return lectureVisitCutoff !== null && (l.created_at > lectureVisitCutoff ||
+    (l.created_at === lectureVisitCutoff && l.id > lectureVisitCutoffId));
+}
+function rememberSeenLectures(list) {
+  let latestTs = lectureVisitStoredCutoff;
+  let latestId = lectureVisitStoredCutoffId;
+  for (const l of list) {
+    if (l.created_at > latestTs || (l.created_at === latestTs && l.id > latestId)) {
+      latestTs = l.created_at;
+      latestId = l.id;
+    }
+  }
+  if (latestTs > lectureVisitStoredCutoff ||
+      (latestTs === lectureVisitStoredCutoff && latestId > lectureVisitStoredCutoffId)) {
+    lectureVisitStoredCutoff = latestTs;
+    lectureVisitStoredCutoffId = latestId;
+    storageSet(LECTURE_VISIT_KEY, latestTs + ':' + latestId);
+  }
+}
 
 function resetFilters() { filters.q = ''; filters.subject = ''; filters.bq = ''; filters.bcat = ''; }
 // «Ёлка» должна находиться по запросу «елка»: в русских названиях ё пишут через е и наоборот
@@ -52,6 +90,7 @@ const ICONS = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   chart: '<path d="M3 21h18"/><path d="M6 21V11M11 21V5M16 21v-8M21 21V8"/>',
+  sort: '<path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/>',
 };
 
 function icon(name) {
@@ -507,12 +546,13 @@ async function render() {
 }
 
 // ------------------------------------------------------------------ список лекций
-function lectureCard(l) {
+function lectureCard(l, isNew) {
   const videoCount = (l.video ? 1 : 0) + l.files.filter(f => f.kind === 'video').length;
   const other = l.files.filter(f => f.kind !== 'video').length;
-  return h('a', { class: 'card lecture', href: '#/lecture/' + l.id },
+  return h('a', { class: 'card lecture' + (isNew ? ' is-new' : ''), href: '#/lecture/' + l.id },
     h('div', { class: 'row between' },
-      h('span', { class: 'tag' }, l.subject)),
+      h('span', { class: 'tag' }, l.subject),
+      isNew ? h('span', { class: 'pill new-pill' }, 'Новая') : null),
     h('h3', null, l.title),
     h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
     h('div', { class: 'badges' },
@@ -526,6 +566,13 @@ function lectureCard(l) {
 async function viewLectures() {
   const first = await api('GET', '/api/lectures');
   let lectures = first.lectures;
+  const newLectureIds = new Set(lectures.filter(isNewLecture).map(l => l.id));
+  rememberSeenLectures(lectures);
+  if (lectureVisitCutoff === null) {
+    // Первый визит: уже существующие лекции не новые, а появившиеся позже в этом же сеансе — новые
+    lectureVisitCutoff = lectureVisitStoredCutoff;
+    lectureVisitCutoffId = lectureVisitStoredCutoffId;
+  }
   syncToken = first.token;
   let subjects = [];
   const calcSubjects = () => {
@@ -550,8 +597,14 @@ async function viewLectures() {
     const shown = lectures.filter(l =>
       (!filters.subject || l.subject === filters.subject) &&
       (!q || normSearch(l.title + ' ' + l.subject + ' ' + l.teacher.name).includes(q)));
+    shown.sort((a, b) => lectureSort === 'title'
+      ? a.title.localeCompare(b.title, 'ru')
+      : lectureSort === 'subject'
+        ? a.subject.localeCompare(b.subject, 'ru') || b.created_at - a.created_at
+        : b.created_at - a.created_at);
+    const newCount = shown.filter(l => newLectureIds.has(l.id)).length;
     heroStat.textContent = shown.length
-      ? shown.length + ' ' + plural(shown.length, 'лекция', 'лекции', 'лекций')
+      ? shown.length + ' ' + plural(shown.length, 'лекция', 'лекции', 'лекций') + (newCount ? ' · новых: ' + newCount : '')
       : 'Пока пусто';
     fill(chips,
       h('button', { class: 'chip' + (!filters.subject ? ' active' : ''), onclick: () => { filters.subject = ''; paint(); } }, 'Все'),
@@ -568,13 +621,22 @@ async function viewLectures() {
           : (isStaff() ? h('a', { class: 'btn btn-primary', href: '#/new' }, icon('plus'), 'Добавить лекцию') : 'Загляните позже — преподаватели добавят материалы.')));
       return;
     }
-    fill(list, shown.map(lectureCard));
+    fill(list, shown.map(l => lectureCard(l, newLectureIds.has(l.id))));
   }
 
   const search = h('input', {
     class: 'input search', type: 'search', placeholder: 'Поиск по лекциям', value: filters.q,
     'aria-label': 'Поиск', oninput: e => { filters.q = e.target.value; paint(); },
   });
+  const sortSelect = h('select', {
+    class: 'select', 'aria-label': 'Сортировка лекций',
+    onchange: e => { lectureSort = e.target.value; storageSet(LECTURE_SORT_KEY, lectureSort); paint(); },
+  },
+    h('option', { value: 'date', selected: lectureSort === 'date' }, 'По дате'),
+    h('option', { value: 'title', selected: lectureSort === 'title' }, 'По названию'),
+    h('option', { value: 'subject', selected: lectureSort === 'subject' }, 'По предмету'));
+  const searchRow = h('div', { class: 'search-row' }, search,
+    h('label', { class: 'sort-wrap' }, icon('sort'), sortSelect));
   paint();
 
   // Вызывается, когда сервер сообщил, что список изменился: обновляем на месте, поиск и фильтр остаются
@@ -582,7 +644,9 @@ async function viewLectures() {
     const data = await api('GET', '/api/lectures');
     const known = new Set(lectures.map(l => l.id));
     const fresh = data.lectures.filter(l => !known.has(l.id));
+    fresh.forEach(l => newLectureIds.add(l.id));
     lectures = data.lectures;
+    rememberSeenLectures(lectures);
     syncToken = data.token;
     calcSubjects();
     paint();
@@ -592,7 +656,7 @@ async function viewLectures() {
   const noticeSlot = h('div', { class: 'notice-slot' });
   fill(noticeSlot, updateNotice());
   reload.refreshNotice = () => fill(noticeSlot, updateNotice());
-  return Object.assign([hero, noticeSlot, search, chips, list], { reload });
+  return Object.assign([hero, noticeSlot, searchRow, chips, list], { reload });
 }
 
 // ------------------------------------------------------------------ лекция

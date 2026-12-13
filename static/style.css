@@ -175,6 +175,19 @@ a.card:active { transform: scale(.985); border-color: var(--accent); }
 .hint { color: var(--muted); font-size: 13px; }
 .error { color: #ff8a8a; background: rgba(239, 91, 91, .1); border: 1px solid rgba(239, 91, 91, .3); padding: 10px 12px; border-radius: 14px; font-size: 14.5px; }
 .search { padding-left: 14px; }
+.search-row { display: flex; gap: 8px; align-items: stretch; }
+.search-row .search { flex: 1; min-width: 0; width: auto; }
+.sort-wrap { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px 0 12px; border: 1px solid var(--line); border-radius: 16px; background: rgba(8, 12, 28, .6); color: var(--muted); cursor: pointer; }
+.sort-wrap .ico { display: grid; place-items: center; color: var(--accent2); }
+.sort-wrap .ico svg { width: 15px; height: 15px; }
+.sort-wrap::after { content: ""; position: absolute; right: 12px; top: 50%; width: 7px; height: 7px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+/* Высота на всю кнопку и нормальная высота строки: иначе Chrome подрезает буквы снизу («П» в «По дате») */
+.sort-wrap .select { flex: none; width: auto; min-width: 0; height: 100%; padding: 0 18px 0 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; font-size: 13.5px; line-height: 1.5; font-weight: 700; color: inherit; appearance: none; -webkit-appearance: none; }
+.sort-wrap .select:focus { border-color: transparent; box-shadow: none; }
+.sort-wrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(232, 119, 46, .18); }
+.lecture.is-new { border-color: rgba(232, 119, 46, .55); }
+.lecture .tag { min-width: 0; }
+.pill.new-pill { flex: none; background: rgba(232, 119, 46, .2); color: var(--accent2); }
 
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }

@@ -16,7 +16,7 @@ python3 server.py --backup [папка] [--keep 14]   # резервная ко�
 python3 server.py --import файл.json             # массовый импорт групп, преподавателей и лекций из JSON (см. import-example.json)
 python3 import_groups.py / import_teachers.py    # группы / преподаватели из groups-schedule.txt / teachers-schedule.txt
 python3 -m unittest discover -s tests            # 71 автотест (61 в test_api.py, 3 в test_import.py, 7 в test_first_run.py), ~30 секунд
-python3 tests/ui_check.py                        # 96 проверок в браузере (нужен Playwright + chromium), ~2 минуты
+python3 tests/ui_check.py                        # 102 проверки в браузере (нужен Playwright + chromium), ~2 минуты
 docker compose up -d --build                     # боевой запуск (см. docs/DEPLOY.md)
 ```
 
