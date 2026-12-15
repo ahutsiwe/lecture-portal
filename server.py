@@ -18,6 +18,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import socket
 import sqlite3
 import sys
@@ -2295,6 +2296,92 @@ def import_books(path):
     return stats
 
 
+def attach_book_files(catalog_path):
+    '''Прикрепляет к книгам файлы из папки files/ рядом с JSON-каталогом: book-NN.pdf / .epub / .djvu.
+
+    NN — номер книги в каталоге (с 1). Книга ищется по названию и авторам; книга без записи в базе
+    и файл без книги пропускаются с сообщением. Повторный запуск безопасен: книги с файлом не трогаются.
+    Заодно обновляет описание, ссылку и источник из каталога. Возвращает счётчики или None при ошибке.
+    '''
+    try:
+        with open(catalog_path, encoding='utf-8') as fh:
+            data = json.load(fh)
+    except OSError as e:
+        print('Не удалось прочитать каталог книг: %s' % e)
+        return None
+    except ValueError as e:
+        print('Каталог книг — невалидный JSON: %s' % e)
+        return None
+    if isinstance(data, dict):
+        data = data.get('books')
+    if not isinstance(data, list):
+        print('Каталог книг: нужен список книг (или объект с полем "books")')
+        return None
+    files_dir = Path(catalog_path).resolve().parent / 'files'
+    stats = {'attached': 0, 'skipped': 0, 'missing': 0, 'errors': 0}
+    errors = []
+    with db() as conn:
+        for idx, raw in enumerate(data, start=1):
+            if not isinstance(raw, dict):
+                continue
+            path = None
+            for ext in ('.pdf', '.epub', '.djvu'):
+                for name in ('book-%02d' % idx + ext, 'book-%d' % idx + ext):
+                    if (files_dir / name).is_file():
+                        path = files_dir / name
+                        break
+                if path:
+                    break
+            if not path:
+                stats['missing'] += 1
+                continue
+            try:
+                title = clean_str(raw.get('title'), 'Название', 1, 200)
+                authors = clean_str(raw.get('authors', ''), 'Авторы', 0, 200)
+                description = clean_str(raw.get('description', ''), 'Описание', 0, 3000, multiline=True)
+                source = clean_str(raw.get('source', ''), 'Источник', 0, 300)
+                link = read_link(raw)
+                row = conn.execute('SELECT * FROM books WHERE pylower(title)=? AND pylower(authors)=?',
+                                   (title.casefold(), authors.casefold())).fetchone()
+                if not row:
+                    raise ApiError(400, 'книги нет в базе — сначала выполните --import-books')
+                if row['stored_name']:
+                    stats['skipped'] += 1
+                    continue
+                ext = path.suffix.lower()
+                size = path.stat().st_size
+                with open(path, 'rb') as fh:
+                    head = fh.read(16)
+                if ext not in BOOK_ALLOWED or not check_magic(ext, head):
+                    raise ApiError(400, 'файл не похож на %s' % ext.lstrip('.').upper())
+                if size > MAX_UPLOAD:
+                    raise ApiError(413, 'файл больше %d МБ' % (MAX_UPLOAD // 1048576))
+                orig = clean_filename(title)[:120 - len(ext)].rstrip() + ext
+                stored = secrets.token_hex(16) + ext
+                UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(str(path), str(UPLOAD_DIR / stored))
+                try:
+                    conn.execute(
+                        'UPDATE books SET orig_name=?, stored_name=?, size=?, description=?, link=?, source=?,'
+                        ' updated_at=?, version=version+1 WHERE id=?',
+                        (orig, stored, size, description, link, source, now(), row['id']))
+                    log_audit(conn, None, 'book.file_added',
+                              'К книге «%s» прикреплён файл «%s»' % (row['title'], orig), 'book', row['id'],
+                              actor_name='Команда на сервере', actor_role='system')
+                except Exception:
+                    remove_stored([stored])
+                    raise
+                stats['attached'] += 1
+            except (ApiError, OSError) as e:
+                errors.append('book-%02d (%s): %s' % (idx, raw.get('title'), getattr(e, 'message', str(e))))
+                stats['errors'] += 1
+    for e in errors:
+        print('Пропущено: %s' % e)
+    print('Файлы книг: прикреплено %d, пропущено %d (файл уже есть), без файла %d, с ошибками %d'
+          % (stats['attached'], stats['skipped'], stats['missing'], stats['errors']))
+    return stats
+
+
 def reset_admin() -> None:
     """Аварийный вход: новый временный пароль администратору. Запускается на сервере, поэтому доступ к нему — уже доказательство прав."""
     with db() as conn:
@@ -2349,6 +2436,8 @@ def main():
                     help="импортировать группы, преподавателей и лекции из JSON-файла (см. import-example.json) и выйти")
     ap.add_argument("--import-books", dest="import_books_file", metavar="FILE",
                     help="импортировать книги из JSON-файла (см. books/books-catalog.json) и выйти")
+    ap.add_argument("--attach-book-files", dest="attach_books_file", metavar="FILE",
+                    help="прикрепить к книгам файлы из папки files/ рядом с JSON-каталогом (см. books/README.md) и выйти")
     ap.add_argument("--host", default=HOST)
     ap.add_argument("--port", type=int, default=PORT)
     args = ap.parse_args()
@@ -2367,6 +2456,8 @@ def main():
     if args.import_books_file:
         bootstrap(False)  # книгам нужен автор — администратор; на чистой базе он создаётся здесь же
         sys.exit(0 if import_books(args.import_books_file) is not None else 1)
+    if args.attach_books_file:
+        sys.exit(0 if attach_book_files(args.attach_books_file) is not None else 1)
     bootstrap(args.demo)
     srv = PortalServer((args.host, args.port), Handler)
     srv.daemon_threads = True

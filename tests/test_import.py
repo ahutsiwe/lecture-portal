@@ -28,6 +28,14 @@ def run_import_books(data_dir, import_path):
         encoding="utf-8", errors="replace", timeout=60)
 
 
+def run_attach_books(data_dir, catalog_path):
+    env = dict(os.environ, DATA_DIR=str(data_dir), PYTHONUTF8="1")
+    return subprocess.run(
+        [sys.executable, str(ROOT / "server.py"), "--attach-book-files", str(catalog_path)],
+        env=env, cwd=str(ROOT), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60)
+
+
 def counts(data_dir):
     conn = sqlite3.connect(str(data_dir / "portal.db"))
     try:
@@ -131,7 +139,7 @@ class BooksImportTests(unittest.TestCase):
             # Год может отсутствовать в каталоге, а строковый год приводится к числу.
             by_title = {r["title"]: r for r in rows}
             self.assertIsNone(by_title["Проектирование автомагистралей"]["year"])
-            self.assertEqual(by_title["Инженерная геодезия"]["category"], "Инженерная геодезия")
+            self.assertEqual(by_title["Инженерная геодезия. Учебное пособие. Том 2"]["category"], "Инженерная геодезия")
             self.assertEqual(audit_actions(data, "books.imported"), 1)
 
             second = run_import_books(data, catalog_path)
@@ -187,6 +195,63 @@ class BooksImportTests(unittest.TestCase):
             self.assertNotEqual(run_import_books(data, broken).returncode, 0)
             self.assertNotEqual(run_import_books(data, data / "no-such.json").returncode, 0)
             self.assertEqual(len(book_rows(data)), 1)
+
+
+class BookFilesAttachTests(unittest.TestCase):
+    def test_attach_files_and_idempotent_rerun(self):
+        with tempfile.TemporaryDirectory(prefix="portal-bookfiles-") as tmp:
+            data = Path(tmp)
+            books_dir = data / "catalog"
+            (books_dir / "files").mkdir(parents=True)
+            payload = [
+                {"title": "Книга с PDF", "authors": "Иванов И.И.", "category": "Раздел",
+                 "link": "https://example.org/1.pdf", "description": "Описание", "source": "Открытый доступ"},
+                {"title": "Книга с EPUB", "authors": "Петров П.П.", "category": "Раздел",
+                 "link": "https://example.org/2.epub"},
+                {"title": "Книга без файла", "category": "Раздел", "link": "https://example.org/3.pdf"},
+            ]
+            catalog = books_dir / "books-catalog.json"
+            catalog.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(run_import_books(data, catalog).returncode, 0)
+            pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+            epub = b"PK\x03\x04" + b"0" * 40
+            (books_dir / "files" / "book-01.pdf").write_bytes(pdf)
+            (books_dir / "files" / "book-02.epub").write_bytes(epub)
+            proc = run_attach_books(data, catalog)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("прикреплено 2, пропущено 0 (файл уже есть), без файла 1, с ошибками 0", proc.stdout)
+            rows = {r["title"]: r for r in book_rows(data)}
+            self.assertEqual(rows["Книга с PDF"]["orig_name"], "Книга с PDF.pdf")
+            self.assertEqual(rows["Книга с PDF"]["size"], len(pdf))
+            self.assertEqual(rows["Книга с EPUB"]["orig_name"], "Книга с EPUB.epub")
+            self.assertIsNone(rows["Книга без файла"]["stored_name"])
+            uploads = data / "uploads"
+            self.assertEqual((uploads / rows["Книга с PDF"]["stored_name"]).read_bytes(), pdf)
+            self.assertEqual((uploads / rows["Книга с EPUB"]["stored_name"]).read_bytes(), epub)
+            self.assertEqual(audit_actions(data, "book.file_added"), 2)
+
+            second = run_attach_books(data, catalog)
+            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            self.assertIn("прикреплено 0, пропущено 2 (файл уже есть), без файла 1, с ошибками 0", second.stdout)
+            self.assertEqual(audit_actions(data, "book.file_added"), 2)
+
+    def test_bad_file_is_skipped_with_message(self):
+        with tempfile.TemporaryDirectory(prefix="portal-bookfiles-") as tmp:
+            data = Path(tmp)
+            books_dir = data / "catalog"
+            (books_dir / "files").mkdir(parents=True)
+            catalog = books_dir / "books-catalog.json"
+            catalog.write_text(json.dumps([
+                {"title": "Плохой файл", "category": "Раздел", "link": "https://example.org/bad.pdf"},
+            ], ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(run_import_books(data, catalog).returncode, 0)
+            (books_dir / "files" / "book-01.pdf").write_bytes(b"not a pdf")
+            proc = run_attach_books(data, catalog)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("прикреплено 0, пропущено 0 (файл уже есть), без файла 0, с ошибками 1", proc.stdout)
+            self.assertIn("Пропущено:", proc.stdout)
+            self.assertIsNone(book_rows(data)[0]["stored_name"])
+            self.assertNotEqual(run_attach_books(data, data / "no-such.json").returncode, 0)
 
 
 if __name__ == "__main__":
