@@ -16,3 +16,6 @@ secrets.txt
 
 # снимки экрана из браузерной проверки
 tests/ui-shots/
+
+# скачанные открытые PDF из каталога книг (books/download-open-books.sh)
+books/files/

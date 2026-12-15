@@ -2225,6 +2225,76 @@ def import_data(path):
     return stats
 
 
+def import_books(path):
+    '''Массовый импорт книг из JSON: формат — books/books-catalog.json (список книг или объект с полем "books").
+
+    Книги добавляются от имени администратора. Файлы через JSON не передаются — только ссылки,
+    поэтому книга без ссылки пропускается: иначе студенты её не увидят (book_where).
+    Повторный запуск идемпотентен: книги с теми же названием и авторами пропускаются.
+    Возвращает словарь со счётчиками или None при ошибке чтения файла.
+    '''
+    try:
+        with open(path, encoding='utf-8') as fh:
+            data = json.load(fh)
+    except OSError as e:
+        print('Не удалось прочитать файл импорта книг: %s' % e)
+        return None
+    except ValueError as e:
+        print('Файл импорта книг — невалидный JSON: %s' % e)
+        return None
+    if isinstance(data, dict):
+        data = data.get('books')
+    if not isinstance(data, list):
+        print('Файл импорта книг: нужен список книг (или объект с полем "books")')
+        return None
+    stats = {'created': 0, 'skipped': 0, 'errors': 0}
+    errors = []
+    with db() as conn:
+        admin = conn.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+        if not admin:
+            print('В базе нет администратора — сначала запустите сервер (он создаст администратора)')
+            return None
+        for raw in data:
+            if not isinstance(raw, dict):
+                errors.append('книга %r: нужен объект с полями' % (raw,))
+                stats['errors'] += 1
+                continue
+            try:
+                title = clean_str(raw.get('title'), 'Название', 1, 200)
+                authors = clean_str(raw.get('authors', ''), 'Авторы', 0, 200)
+                category = clean_str(raw.get('category'), 'Дисциплина', 1, 100)
+                publisher = clean_str(raw.get('publisher', ''), 'Издательство', 0, 100)
+                description = clean_str(raw.get('description', ''), 'Описание', 0, 3000, multiline=True)
+                source = clean_str(raw.get('source', ''), 'Источник', 0, 300)
+                year, link = read_year(raw), read_link(raw)
+                if not link:
+                    raise ApiError(400, 'Нужна ссылка на книгу (файлы загружаются через портал)')
+                dup = conn.execute('SELECT 1 FROM books WHERE pylower(title)=? AND pylower(authors)=?',
+                                   (title.casefold(), authors.casefold())).fetchone()
+                if dup:
+                    stats['skipped'] += 1
+                    continue
+                t = now()
+                conn.execute(
+                    'INSERT INTO books (title, authors, category, year, publisher, description, source, link,'
+                    ' added_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                    (title, authors, category, year, publisher, description, source, link, admin['id'], t, t))
+                stats['created'] += 1
+            except ApiError as e:
+                errors.append('книга %r: %s' % (raw.get('title'), e.message))
+                stats['errors'] += 1
+        if stats['created']:
+            log_audit(conn, None, 'books.imported',
+                      'Импорт книг из файла «%s»: добавлено %d, пропущено %d'
+                      % (Path(path).name, stats['created'], stats['skipped']),
+                      actor_name='Команда на сервере', actor_role='system')
+    for e in errors:
+        print('Пропущено: %s' % e)
+    print('Импорт книг: добавлено %d, пропущено %d, с ошибками %d'
+          % (stats['created'], stats['skipped'], stats['errors']))
+    return stats
+
+
 def reset_admin() -> None:
     """Аварийный вход: новый временный пароль администратору. Запускается на сервере, поэтому доступ к нему — уже доказательство прав."""
     with db() as conn:
@@ -2277,6 +2347,8 @@ def main():
     ap.add_argument("--keep", type=int, default=14, help="сколько последних копий хранить при --backup (по умолчанию 14)")
     ap.add_argument("--import", dest="import_file", metavar="FILE",
                     help="импортировать группы, преподавателей и лекции из JSON-файла (см. import-example.json) и выйти")
+    ap.add_argument("--import-books", dest="import_books_file", metavar="FILE",
+                    help="импортировать книги из JSON-файла (см. books/books-catalog.json) и выйти")
     ap.add_argument("--host", default=HOST)
     ap.add_argument("--port", type=int, default=PORT)
     args = ap.parse_args()
@@ -2292,6 +2364,9 @@ def main():
         return
     if args.import_file:
         sys.exit(0 if import_data(args.import_file) is not None else 1)
+    if args.import_books_file:
+        bootstrap(False)  # книгам нужен автор — администратор; на чистой базе он создаётся здесь же
+        sys.exit(0 if import_books(args.import_books_file) is not None else 1)
     bootstrap(args.demo)
     srv = PortalServer((args.host, args.port), Handler)
     srv.daemon_threads = True

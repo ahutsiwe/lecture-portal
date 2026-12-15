@@ -14,8 +14,9 @@ python3 server.py --reset-admin                  # новый временный
 python3 server.py --rotate-integration-key       # перевыпустить ключ служебного API (пишется в data/credentials.txt)
 python3 server.py --backup [папка] [--keep 14]   # резервная копия (база + файлы) в .tar.gz
 python3 server.py --import файл.json             # массовый импорт групп, преподавателей и лекций из JSON (см. import-example.json)
+python3 server.py --import-books books/books-catalog.json  # массовый импорт книг из каталога библиотеки (см. books/README.md)
 python3 import_groups.py / import_teachers.py    # группы / преподаватели из groups-schedule.txt / teachers-schedule.txt
-python3 -m unittest discover -s tests            # 71 автотест (61 в test_api.py, 3 в test_import.py, 7 в test_first_run.py), ~30 секунд
+python3 -m unittest discover -s tests            # 74 автотеста (61 в test_api.py, 6 в test_import.py, 7 в test_first_run.py), ~30 секунд
 python3 tests/ui_check.py                        # 102 проверки в браузере (нужен Playwright + chromium), ~2 минуты
 docker compose up -d --build                     # боевой запуск (см. docs/DEPLOY.md)
 ```
@@ -38,6 +39,8 @@ docker compose up -d --build                     # боевой запуск (с
 ### Библиотека (книги и учебники)
 
 Таблица `books`, маршруты `/api/books[...]`, файлы `GET /files/book/{id}`, вкладка «Книги» (`viewLibrary`, `viewBook`, `viewBookForm`, `viewBookImport` — массовая загрузка — в `app.js`; массовая загрузка работает поверх обычного API, по одной книге: создать запись, затем прикрепить файл). Отличие от лекций: **каталог общий** — читают все вошедшие, добавляют преподаватели и администратор, править и удалять может автор книги и администратор (чужая книга → **403**, а не 404, потому что она и так видна). Студенты видят только книги, у которых есть файл или ссылка (`book_where`). Форматы файлов — `BOOK_ALLOWED` (PDF, EPUB, DjVu), у лекций набор прежний. Ссылка на внешнюю библиотеку — только `http(s)` (`read_link`: иначе в `href` можно подсунуть `javascript:`). Загрузка и выдача файлов — общие функции `read_upload_headers`, `stream_upload`, `send_stored`: правим их — проверяем и лекции, и книги. Синхронизация — `GET /api/books/state`, у списка в `app.js` свой адрес проверки (`reload.stateUrl`).
+
+Каталог книг под специальности техникума — в `books/`: `books/books-catalog.json` (74 книги, 17 разделов; поля формы книги + технические `access` и `can_upload`), `books/README.md` (описание, что можно загружать файлом, а что — только ссылкой), `books/download-open-books.sh` (скачивает открытые PDF в `books/files/`, папка в `.gitignore`). Загрузка каталога в базу — `python3 server.py --import-books books/books-catalog.json`: книги добавляются от имени администратора, только со ссылкой (файлы через JSON не передаются), повторный запуск пропускает уже существующие пары «название + авторы», плохие строки пропускаются с сообщением. Массовая загрузка файлов в интерфейсе (`viewBookImport`) работает по-прежнему через обычный API.
 
 ### Журнал действий администратора
 
