@@ -12,13 +12,17 @@ let formDirty = false;       // в открытой форме есть несо
 let currentHash = location.hash || '#/';
 const filters = { q: '', subject: '', bq: '', bcat: '' };
 const LECTURE_SORT_KEY = 'lecture-sort';
+const BOOK_SORT_KEY = 'book-sort';
 const LECTURE_VISIT_KEY = 'lecture-last-visit';
 const validLectureSorts = ['date', 'title', 'subject'];
+const validBookSorts = ['date', 'title', 'category'];
 // localStorage может быть недоступно (например, в приватном режиме): сортировка не должна ломать портал
 function storageGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 function storageSet(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* без сохранения просто не запомним выбор */ } }
 let lectureSort = storageGet(LECTURE_SORT_KEY) || 'date';
 if (!validLectureSorts.includes(lectureSort)) lectureSort = 'date';
+let bookSort = storageGet(BOOK_SORT_KEY) || 'title';
+if (!validBookSorts.includes(bookSort)) bookSort = 'title';
 const [storedVisitTs, storedVisitId] = String(storageGet(LECTURE_VISIT_KEY) || '').split(':').map(Number);
 // null — первый визит: тогда все лекции не помечаем новыми, а только запоминаем границу для следующего раза
 let lectureVisitCutoff = Number.isFinite(storedVisitTs) && storedVisitTs > 0 ? storedVisitTs : null;
@@ -75,6 +79,7 @@ const ICONS = {
   file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
   check: '<path d="M5 12l5 5L20 7"/>',
   back: '<path d="M15 18l-6-6 6-6"/>',
+  next: '<path d="M9 18l6-6-6-6"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
@@ -91,6 +96,7 @@ const ICONS = {
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   chart: '<path d="M3 21h18"/><path d="M6 21V11M11 21V5M16 21v-8M21 21V8"/>',
   sort: '<path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/>',
+  pin: '<path d="M12 17v5"/><path d="M9 3h6l1 7 3 3H5l3-3z"/>',
 };
 
 function icon(name) {
@@ -98,6 +104,20 @@ function icon(name) {
   s.className = 'ico';
   s.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
   return s;
+}
+
+// Закрепление выглядит одинаково везде: булавка в плашке и переключатель в форме.
+function pinnedPill(label) {
+  return h('span', { class: 'pill pinned-pill' }, icon('pin'), label || 'Важно');
+}
+
+function pinToggle(input, title, hint) {
+  return h('label', { class: 'pin-toggle' }, input,
+    h('span', { class: 'pin-toggle-ico' }, icon('pin')),
+    h('span', { class: 'pin-toggle-text' },
+      h('span', { class: 'pin-toggle-title' }, title),
+      h('span', { class: 'pin-toggle-hint' }, hint)),
+    h('span', { class: 'pin-toggle-switch', 'aria-hidden': 'true' }));
 }
 
 const PROPS = new Set(['value', 'checked', 'selected']);
@@ -124,6 +144,165 @@ function fill(el, ...children) {
   el.replaceChildren(...children.flat(Infinity)
     .filter(c => c !== null && c !== undefined && c !== false)
     .map(c => (c.nodeType ? c : document.createTextNode(String(c)))));
+}
+
+// Ряд кнопок-фильтров под поиском. Когда кнопок много, показываем стрелки и ползунок:
+// на телефоне ряд листается пальцем, на компьютере — стрелками, колесом, перетаскиванием и ползунком.
+function chipScroller(label) {
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': label });
+  const prev = h('button', { type: 'button', class: 'chips-arrow', 'aria-label': 'Показать предыдущие кнопки' }, icon('back'));
+  const next = h('button', { type: 'button', class: 'chips-arrow', 'aria-label': 'Показать следующие кнопки' }, icon('next'));
+  const thumb = h('span', { class: 'chips-thumb' });
+  const track = h('div', { class: 'chips-track', 'aria-hidden': 'true' }, thumb);
+  const root = h('div', { class: 'chips-wrap' }, prev, chips, next, track);
+  let everConnected = false;
+
+  function sync() {
+    if (root.isConnected) everConnected = true;
+    const max = Math.max(0, chips.scrollWidth - chips.clientWidth);
+    root.classList.toggle('can-scroll', max > 1);
+    prev.disabled = chips.scrollLeft <= 1;
+    next.disabled = chips.scrollLeft >= max - 1;
+    const width = chips.scrollWidth ? Math.max(12, chips.clientWidth / chips.scrollWidth * 100) : 100;
+    const left = chips.scrollWidth ? chips.scrollLeft / chips.scrollWidth * 100 : 0;
+    thumb.style.width = width + '%';
+    thumb.style.left = Math.min(left, 100 - width) + '%';
+  }
+  function update() { requestAnimationFrame(sync); }
+
+  // Плавная прокрутка с инерцией: задаём цель, а ряд догоняет её по кадрам.
+  // Так колесо, стрелки и ползунок не прыгают сразу в конечную позицию,
+  // а повторные движения колеса просто сдвигают цель дальше.
+  let scrollTarget = null;
+  let scrollFrame = 0;
+  let scrollTau = 95;   // чем больше, тем мягче и дольше движение
+  let scrollLast = 0;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function maxScroll() { return Math.max(0, chips.scrollWidth - chips.clientWidth); }
+  function stopSmoothScroll() {
+    if (scrollFrame) cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    scrollTarget = null;
+  }
+  function smoothScrollTo(target, tau) {
+    target = Math.max(0, Math.min(maxScroll(), target));
+    if (reduceMotion.matches) { stopSmoothScroll(); chips.scrollLeft = target; sync(); return; }
+    scrollTarget = target;
+    scrollTau = tau || 95;
+    if (scrollFrame) return;
+    scrollLast = performance.now();
+    const step = now => {
+      if (scrollTarget === null) { scrollFrame = 0; return; }
+      const dt = now - scrollLast;   // без ограничения сверху: иначе при редких кадрах анимация тянется дольше реального времени
+      scrollLast = now;
+      const diff = scrollTarget - chips.scrollLeft;
+      if (Math.abs(diff) < 0.5) {
+        chips.scrollLeft = scrollTarget;
+        scrollTarget = null;
+        scrollFrame = 0;
+        sync();
+        return;
+      }
+      let move = diff * (1 - Math.exp(-dt / scrollTau));
+      // Иначе хвост анимации может застрять на нескольких пикселях: шаг меньше пикселя теряется при округлении scrollLeft.
+      if (Math.abs(move) < 1) move = Math.sign(diff) * Math.min(1, Math.abs(diff));
+      chips.scrollLeft += move;
+      scrollFrame = requestAnimationFrame(step);
+    };
+    scrollFrame = requestAnimationFrame(step);
+  }
+  function scrollBase() { return scrollTarget === null ? chips.scrollLeft : scrollTarget; }
+
+  prev.onclick = () => smoothScrollTo(scrollBase() - chips.clientWidth * .8, 100);
+  next.onclick = () => smoothScrollTo(scrollBase() + chips.clientWidth * .8, 100);
+  chips.addEventListener('scroll', sync, { passive: true });
+  chips.addEventListener('wheel', e => {
+    const max = maxScroll();
+    const raw = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (max <= 1 || !raw) return;
+    const step = e.deltaMode === 1 ? raw * 16 : e.deltaMode === 2 ? raw * chips.clientWidth : raw;
+    const base = scrollBase();
+    if ((step < 0 && base <= 0) || (step > 0 && base >= max)) return;   // на краю отдаём прокрутку странице
+    e.preventDefault();
+    smoothScrollTo(base + step, 80);
+  }, { passive: false });
+
+  // Перетаскивание мышью; после настоящего перетаскивания клик по кнопке под курсором не срабатывает.
+  let drag = null;
+  let suppressClickUntil = 0;
+  chips.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button === 0) stopSmoothScroll();   // палец или мышь перехватывают ряд у анимации
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    drag = { id: e.pointerId, x: e.clientX, left: chips.scrollLeft, moved: false };
+  });
+  chips.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x;
+    if (Math.abs(dx) > 5 && !drag.moved) {
+      drag.moved = true;
+      chips.classList.add('dragging');
+      try { chips.setPointerCapture(e.pointerId); } catch (err) { /* перетаскивание продолжится и без захвата */ }
+    }
+    if (drag.moved) chips.scrollLeft = drag.left - dx;
+  });
+  function endDrag(e) {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    if (drag.moved) suppressClickUntil = Date.now() + 500;
+    drag = null;
+    chips.classList.remove('dragging');
+  }
+  chips.addEventListener('pointerup', endDrag);
+  chips.addEventListener('pointercancel', endDrag);
+  chips.addEventListener('click', e => {
+    if (Date.now() > suppressClickUntil) return;
+    suppressClickUntil = 0;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  // Ползунок можно тянуть и нажимать на дорожку, чтобы перейти к нужному месту ряда.
+  let trackDrag = false;
+  let trackGrab;
+  function seek(e, tau) {
+    const rect = track.getBoundingClientRect();
+    const max = maxScroll();
+    if (!rect.width || !max) return;
+    const thumbWidth = thumb.getBoundingClientRect().width;
+    const offset = trackGrab === undefined ? thumbWidth / 2 : trackGrab;
+    const ratio = (e.clientX - rect.left - offset) / Math.max(1, rect.width - thumbWidth);
+    smoothScrollTo(ratio * max, tau);
+  }
+  track.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    trackDrag = true;
+    const t = thumb.getBoundingClientRect();
+    trackGrab = e.clientX >= t.left && e.clientX <= t.right ? e.clientX - t.left : undefined;
+    track.setPointerCapture(e.pointerId);
+    // Нажатие на дорожку — мягкий переход, захват самого ползунка — отзывчивее.
+    seek(e, trackGrab === undefined ? 110 : 55);
+  });
+  track.addEventListener('pointermove', e => { if (trackDrag) seek(e, 55); });
+  track.addEventListener('pointerup', () => { trackDrag = false; });
+  track.addEventListener('pointercancel', () => { trackDrag = false; });
+
+  // Перерисовка кнопок не должна сбрасывать прокрутку ряда и фокус с клавиатуры.
+  function fillChips(...children) {
+    const left = chips.scrollLeft;
+    const target = scrollTarget;
+    const focused = [...chips.children].indexOf(document.activeElement);
+    fill(chips, ...children);
+    if (focused >= 0 && chips.children[focused]) chips.children[focused].focus({ preventScroll: true });
+    chips.scrollLeft = left;
+    if (target !== null) smoothScrollTo(target, scrollTau);   // перерисовка не обрывает плавное движение
+    update();
+  }
+
+  function onResize() {
+    if (everConnected && !root.isConnected) { window.removeEventListener('resize', onResize); return; }
+    update();
+  }
+  window.addEventListener('resize', onResize);
+  return { root, chips, update, fillChips };
 }
 
 let toastTimer = 0;
@@ -549,10 +728,12 @@ async function render() {
 function lectureCard(l, isNew) {
   const videoCount = (l.video ? 1 : 0) + l.files.filter(f => f.kind === 'video').length;
   const other = l.files.filter(f => f.kind !== 'video').length;
-  return h('a', { class: 'card lecture' + (isNew ? ' is-new' : ''), href: '#/lecture/' + l.id },
+  return h('a', { class: 'card lecture' + (isNew ? ' is-new' : '') + (l.pinned ? ' is-pinned' : ''), href: '#/lecture/' + l.id },
     h('div', { class: 'row between' },
       h('span', { class: 'tag' }, l.subject),
-      isNew ? h('span', { class: 'pill new-pill' }, 'Новая') : null),
+      h('span', { class: 'row' },
+        l.pinned ? pinnedPill() : null,
+        isNew ? h('span', { class: 'pill new-pill' }, 'Новая') : null)),
     h('h3', null, l.title),
     h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
     h('div', { class: 'badges' },
@@ -581,7 +762,8 @@ async function viewLectures() {
   };
   calcSubjects();
 
-  const chips = h('div', { class: 'chips' });
+  const chipBar = chipScroller('Предметы лекций');
+  const chips = chipBar.chips;
   const list = h('div', { class: 'stack card-grid' });
   const heroStat = h('div', { class: 'hero-stat' });
   const hero = h('div', { class: 'hero' },
@@ -597,16 +779,17 @@ async function viewLectures() {
     const shown = lectures.filter(l =>
       (!filters.subject || l.subject === filters.subject) &&
       (!q || normSearch(l.title + ' ' + l.subject + ' ' + l.teacher.name).includes(q)));
-    shown.sort((a, b) => lectureSort === 'title'
+    // Закреплённые лекции всегда сверху, выбранная сортировка работает внутри каждой группы.
+    shown.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (lectureSort === 'title'
       ? a.title.localeCompare(b.title, 'ru')
       : lectureSort === 'subject'
         ? a.subject.localeCompare(b.subject, 'ru') || b.created_at - a.created_at
-        : b.created_at - a.created_at);
+        : b.created_at - a.created_at));
     const newCount = shown.filter(l => newLectureIds.has(l.id)).length;
     heroStat.textContent = shown.length
       ? shown.length + ' ' + plural(shown.length, 'лекция', 'лекции', 'лекций') + (newCount ? ' · новых: ' + newCount : '')
       : 'Пока пусто';
-    fill(chips,
+    chipBar.fillChips(
       h('button', { class: 'chip' + (!filters.subject ? ' active' : ''), onclick: () => { filters.subject = ''; paint(); } }, 'Все'),
       subjects.map(s => h('button', { class: 'chip' + (filters.subject === s ? ' active' : ''), onclick: () => { filters.subject = s; paint(); } }, s)));
     if (!shown.length) {
@@ -656,7 +839,7 @@ async function viewLectures() {
   const noticeSlot = h('div', { class: 'notice-slot' });
   fill(noticeSlot, updateNotice());
   reload.refreshNotice = () => fill(noticeSlot, updateNotice());
-  return Object.assign([hero, noticeSlot, searchRow, chips, list], { reload });
+  return Object.assign([hero, noticeSlot, searchRow, chipBar.root, list], { reload });
 }
 
 // ------------------------------------------------------------------ лекция
@@ -678,7 +861,8 @@ async function viewLecture([id]) {
   const videos = l.files.filter(f => f.kind === 'video');
   const nodes = [];
   nodes.push(h('div', { class: 'stack lecture-detail' },
-    h('div', null, h('span', { class: 'tag' }, l.subject)),
+    h('div', { class: 'row wrap' }, h('span', { class: 'tag' }, l.subject),
+      l.pinned ? pinnedPill('Важно · закреплено сверху') : null),
     h('h1', { class: 'h1' }, l.title),
     h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at))));
 
@@ -763,6 +947,7 @@ async function viewForm(params) {
   const desc = h('textarea', { class: 'textarea', maxlength: '5000', placeholder: 'О чём лекция, что повторить к следующему занятию…' });
   desc.value = lec ? lec.description : '';
   const video = h('input', { class: 'input', type: 'url', inputmode: 'url', autocapitalize: 'none', value: lec && lec.video ? lec.video.source_url : '', placeholder: 'https://rutube.ru/video/…' });
+  const pinned = h('input', { type: 'checkbox', checked: !!(lec && lec.pinned) });
 
   const groupBox = h('div', { class: 'wrapchips' });
   function paintGroups() {
@@ -829,7 +1014,7 @@ async function viewForm(params) {
     if (!subject.value.trim()) return showErr('Укажите предмет');
     if (!selected.size) return showErr('Выберите хотя бы одну группу');
     submit.disabled = true;
-    const payload = { title: title.value, subject: subject.value, description: desc.value, group_ids: [...selected], video_url: video.value };
+    const payload = { title: title.value, subject: subject.value, description: desc.value, group_ids: [...selected], video_url: video.value, pinned: pinned.checked };
     let lid = editId;
     try {
       if (editId) await api('PUT', '/api/lectures/' + editId, payload);
@@ -857,6 +1042,8 @@ async function viewForm(params) {
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Описание'), desc),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Группы, которым доступна лекция'),
       groupsRes.groups.length ? groupBox : h('div', { class: 'hint' }, 'Групп пока нет — попросите администратора создать их.')),
+    h('div', { class: 'field' },
+      pinToggle(pinned, 'Закрепить сверху списка', 'Лекция получит пометку «Важно» и будет первой у выбранных групп при любой сортировке.')),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Ссылка на видео'), video,
       h('div', { class: 'hint' }, 'RuTube, VK Видео или YouTube. Видео не хранится на портале — оно встраивается.')),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Файлы'),
@@ -887,7 +1074,7 @@ function bookMeta(b) {
 
 function bookCard(b) {
   const noSource = isStaff() && !b.file && !b.link;
-  return h('a', { class: 'card book-card', href: '#/book/' + b.id },
+  return h('a', { class: 'card book-card' + (b.pinned ? ' is-pinned' : ''), href: '#/book/' + b.id },
     cover(b),
     h('div', { class: 'grow' },
       h('div', null, h('span', { class: 'tag' }, b.category)),
@@ -895,6 +1082,7 @@ function bookCard(b) {
       b.authors ? h('div', { class: 'meta' }, b.authors) : null,
       bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null,
       h('div', { class: 'badges' },
+        b.pinned ? h('span', { class: 'badge pinned-badge' }, icon('pin'), 'Важно') : null,
         b.file ? h('span', { class: 'badge' }, icon('file'), b.file.ext.toUpperCase() + ', ' + fmtSize(b.file.size)) : null,
         b.link ? h('span', { class: 'badge' }, icon('external'), 'по ссылке') : null,
         noSource ? h('span', { class: 'badge off' }, 'нет файла') : null)));
@@ -907,7 +1095,8 @@ async function viewLibrary() {
   syncToken = first.token;
   if (filters.bcat && !categories.includes(filters.bcat)) filters.bcat = '';
 
-  const chips = h('div', { class: 'chips' });
+  const chipBar = chipScroller('Разделы библиотеки');
+  const chips = chipBar.chips;
   const list = h('div', { class: 'stack card-grid' });
   const count = h('div', { class: 'hint' });
   const heroStat = h('div', { class: 'hero-stat' });
@@ -922,11 +1111,16 @@ async function viewLibrary() {
     const shown = books
       .filter(b => (!filters.bcat || b.category === filters.bcat) &&
         (!q || normSearch(b.title + ' ' + b.authors + ' ' + b.category + ' ' + b.publisher).includes(q)))
-      .sort((a, b) => a.title.localeCompare(b.title, 'ru'));
+      // Закреплённые книги всегда сверху, выбранная сортировка работает внутри каждой группы.
+      .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (bookSort === 'date'
+        ? b.created_at - a.created_at || a.title.localeCompare(b.title, 'ru')
+        : bookSort === 'category'
+          ? a.category.localeCompare(b.category, 'ru') || a.title.localeCompare(b.title, 'ru')
+          : a.title.localeCompare(b.title, 'ru')));
     heroStat.textContent = shown.length
       ? shown.length + ' ' + plural(shown.length, 'книга', 'книги', 'книг')
       : 'Пока пусто';
-    fill(chips,
+    chipBar.fillChips(
       h('button', { class: 'chip' + (!filters.bcat ? ' active' : ''), onclick: () => { filters.bcat = ''; paint(); } }, 'Все'),
       categories.map(c => h('button', { class: 'chip' + (filters.bcat === c ? ' active' : ''), onclick: () => { filters.bcat = c; paint(); } }, c)));
     fill(count, (filters.bq || filters.bcat) && books.length ? 'Найдено: ' + shown.length + ' из ' + books.length : '');
@@ -949,6 +1143,15 @@ async function viewLibrary() {
     class: 'input search', type: 'search', placeholder: 'Поиск по книгам', value: filters.bq,
     'aria-label': 'Поиск по библиотеке', oninput: e => { filters.bq = e.target.value; paint(); },
   });
+  const sortSelect = h('select', {
+    class: 'select', 'aria-label': 'Сортировка книг',
+    onchange: e => { bookSort = e.target.value; storageSet(BOOK_SORT_KEY, bookSort); paint(); },
+  },
+    h('option', { value: 'date', selected: bookSort === 'date' }, 'По дате'),
+    h('option', { value: 'title', selected: bookSort === 'title' }, 'По названию'),
+    h('option', { value: 'category', selected: bookSort === 'category' }, 'По разделу'));
+  const searchRow = h('div', { class: 'search-row' }, search,
+    h('label', { class: 'sort-wrap' }, icon('sort'), sortSelect));
   paint();
 
   // Каталог изменился (книгу добавили с другого устройства) — обновляем на месте, поиск и фильтр остаются
@@ -968,7 +1171,7 @@ async function viewLibrary() {
   const adders = isStaff() ? h('div', { class: 'row' },
     h('a', { class: 'btn btn-sm btn-primary', href: '#/book/new' }, icon('plus'), 'Добавить книгу'),
     h('a', { class: 'btn btn-sm', href: '#/book/import' }, icon('file'), 'Загрузить несколько')) : null;
-  return Object.assign([hero, adders, search, chips, count, list,
+  return Object.assign([hero, adders, searchRow, chipBar.root, count, list,
     h('p', { class: 'hint' }, 'Книги размещены для обучения в техникуме. Не распространяйте файлы за его пределами.')], { reload });
 }
 
@@ -978,7 +1181,8 @@ async function viewBook([id]) {
   nodes.push(h('div', { class: 'card book-head book-hero' },
     cover(b, true),
     h('div', { class: 'stack' },
-      h('div', null, h('span', { class: 'tag' }, b.category)),
+      h('div', { class: 'row wrap' }, h('span', { class: 'tag' }, b.category),
+        b.pinned ? pinnedPill('Важно · закреплено сверху') : null),
       h('h1', { class: 'h1' }, b.title),
       b.authors ? h('div', { class: 'meta' }, b.authors) : null,
       bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null)));
@@ -1042,6 +1246,7 @@ async function viewBookForm(params) {
   desc.value = book ? book.description : '';
   const link = h('input', { class: 'input', type: 'url', inputmode: 'url', autocapitalize: 'none', value: book && book.link ? book.link : '', placeholder: 'https://…' });
   const source = text(book && book.source, 'Например: издательство «Академия», по договору; свободная лицензия', 300);
+  const pinned = h('input', { type: 'checkbox', checked: !!(book && book.pinned) });
 
   const fileBox = h('div', { class: 'files' });
   function paintFile() {
@@ -1091,7 +1296,7 @@ async function viewBookForm(params) {
     submit.disabled = true;
     const payload = {
       title: title.value, authors: authors.value, category: category.value, year: year.value.trim() || null,
-      publisher: publisher.value, description: desc.value, link: link.value, source: source.value,
+      publisher: publisher.value, description: desc.value, link: link.value, source: source.value, pinned: pinned.checked,
     };
     let bid = editId;
     try {
@@ -1124,6 +1329,8 @@ async function viewBookForm(params) {
       h('div', { class: 'field grow' }, h('label', { class: 'label' }, 'Год издания'), year),
       h('div', { class: 'field grow2' }, h('label', { class: 'label' }, 'Издательство'), publisher)),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Описание'), desc),
+    h('div', { class: 'field' },
+      pinToggle(pinned, 'Закрепить сверху каталога', 'Книга получит пометку «Важно» и будет первой в библиотеке и в своём разделе.')),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Файл книги'),
       fileBox, picker,
       h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), hadFile || pending ? 'Заменить файл' : 'Выбрать файл'),
@@ -1302,6 +1509,8 @@ async function copyText(text) {
 async function viewAdmin() {
   let tab = 'groups';
   let showInactive = false;   // в списке преподавателей по умолчанию только активные
+  let auditAction = '';       // фильтры журнала сохраняем при перерисовке админки
+  let auditActor = '';
   const body = h('div', { class: 'stack' });
   const seg = h('div', { class: 'seg admin-seg' });
   const head = h('div', { class: 'hero admin-hero' },
@@ -1427,15 +1636,58 @@ async function viewAdmin() {
   }
 
   async function auditPanel() {
-    const { entries } = await api('GET', '/api/admin/audit?limit=200');
+    const labels = {
+      'student.login': 'Вход студента', 'teacher.login': 'Вход преподавателя',
+      'teacher.login_failed': 'Неудачный вход по ключу', 'admin.login': 'Вход администратора',
+      'admin.login_failed': 'Неудачный вход в админку', 'admin.password_changed': 'Смена пароля администратора',
+      'admin.password_reset': 'Сброс пароля администратора', 'group.created': 'Создана группа',
+      'group.code_regenerated': 'Новый код группы', 'group.deleted': 'Удалена группа',
+      'teacher.created': 'Добавлен преподаватель', 'teacher.key_regenerated': 'Новый ключ преподавателя',
+      'teacher.enabled': 'Преподаватель включён', 'teacher.disabled': 'Преподаватель отключён',
+      'teacher.deleted': 'Удалён преподаватель', 'lecture.created': 'Создана лекция',
+      'lecture.updated': 'Изменена лекция', 'lecture.deleted': 'Удалена лекция',
+      'lecture.file_added': 'Добавлен файл лекции', 'lecture.file_deleted': 'Удалён файл лекции',
+      'book.created': 'Добавлена книга', 'book.updated': 'Изменена книга', 'book.deleted': 'Удалена книга',
+      'book.file_added': 'Добавлен файл книги', 'book.file_replaced': 'Заменён файл книги',
+      'book.file_deleted': 'Удалён файл книги', 'import.completed': 'Импорт данных', 'books.imported': 'Импорт книг',
+    };
+    const params = new URLSearchParams({ limit: '200' });
+    if (auditAction) params.set('action', auditAction);
+    if (auditActor) params.set('actor', auditActor);
+    const data = await api('GET', '/api/admin/audit?' + params.toString());
+    const entries = data.entries || [];
+    const total = typeof data.total === 'number' ? data.total : entries.length;
     const actorRole = r => r === 'admin' ? 'администратор' : r === 'teacher' ? 'преподаватель' : r === 'student' ? 'студент' : 'система';
+    const actionSelect = h('select', {
+      class: 'select', 'aria-label': 'Фильтр по действию',
+      onchange: e => { auditAction = e.target.value; paint(); },
+    }, h('option', { value: '', selected: !auditAction }, 'Все действия'),
+      (data.actions || []).map(action => h('option', { value: action, selected: action === auditAction }, labels[action] || action)));
+    const actorInput = h('input', {
+      class: 'input', type: 'search', value: auditActor, placeholder: 'Имя, логин или группа',
+      'aria-label': 'Фильтр по пользователю',
+      onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); auditActor = actorInput.value.trim(); paint(); } },
+    });
+    const exportParams = new URLSearchParams({ limit: '10000' });
+    if (auditAction) exportParams.set('action', auditAction);
+    if (auditActor) exportParams.set('actor', auditActor);
+    const hasFilters = !!(auditAction || auditActor);
     const list = h('div', { class: 'card' }, entries.length ? entries.map(e => h('div', { class: 'item' },
       h('div', { class: 'grow' },
         h('div', { class: 't' }, e.details),
-        h('div', { class: 'meta' }, (e.actor.name || '—') + ' · ' + actorRole(e.actor.role) + ' · ' + fmtDateTime(e.created_at)))))
-      : h('div', { class: 'empty' }, 'Записей пока нет. Здесь появятся входы в админку и по ключам, выпуск ключей и кодов, удаление лекций и книг и другие действия.'));
+        h('div', { class: 'meta' }, (labels[e.action] || e.action) + ' · ' + (e.actor.name || '—') + ' · ' + actorRole(e.actor.role) + ' · ' + fmtDateTime(e.created_at)))))
+      : h('div', { class: 'empty' }, hasFilters
+        ? 'По этим фильтрам записей нет. Попробуйте другое действие или пользователя.'
+        : 'Записей пока нет. Здесь появятся входы в админку и по ключам, выпуск ключей и кодов, удаление лекций и книг и другие действия.'));
     return [seg, h('div', { class: 'card stack' }, h('h2', { class: 'h2' }, 'Журнал действий'),
-      h('div', { class: 'hint' }, 'Показаны последние 200 действий, новые сверху. Сами ключи, коды групп и пароли в журнал не записываются — только факт действия.')), list];
+      h('div', { class: 'hint' }, 'Показано записей: ' + entries.length + ' из ' + total + ', новые сверху. Сами ключи, коды групп и пароли в журнал не записываются — только факт действия.'),
+      h('div', { class: 'audit-filters' },
+        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Действие'), actionSelect),
+        h('div', { class: 'field' }, h('label', { class: 'label' }, 'Пользователь'), actorInput)),
+      h('div', { class: 'row wrap' },
+        h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: () => { auditActor = actorInput.value.trim(); paint(); } }, 'Применить фильтр'),
+        hasFilters ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { auditAction = ''; auditActor = ''; paint(); } }, 'Сбросить') : null,
+        h('a', { class: 'btn btn-sm', href: '/api/admin/audit.csv?' + exportParams.toString() }, icon('download'), 'Экспорт CSV'))), list];
   }
 
   async function statsPanel() {
@@ -1457,6 +1709,8 @@ async function viewAdmin() {
       stat('Лекции', s.lectures.total, 'просмотров: ' + s.lectures.views, 'play'),
       stat('Книги', s.books.total, 'в каталоге', 'book'),
       stat('Файлы', s.files.total, fmtSize(s.files.bytes), 'file'),
+      stat('Скачивания', s.downloads ? s.downloads.total : 0,
+        'файлы лекций: ' + (s.downloads ? s.downloads.lecture_files : 0) + ' · книги: ' + (s.downloads ? s.downloads.books : 0), 'download'),
       stat('Входы за 7 дней', loginTotal, 'всего за всё время: ' + allTotal, 'key'));
 
     const loginCard = h('div', { class: 'card stack' },

@@ -134,7 +134,7 @@ a.card { display: block; transition: transform .12s, border-color .12s, box-shad
 a.card:active { transform: scale(.985); border-color: var(--accent); }
 @media (hover: hover) {
   a.card:hover { transform: translateY(-2px); border-color: rgba(232, 119, 46, .45); box-shadow: 0 16px 36px rgba(0, 0, 0, .3); }
-  .chip:hover, .btn:hover:not(:disabled) { border-color: rgba(232, 119, 46, .45); }
+  .chip:hover, .btn:hover:not(:disabled), .chips-arrow:hover:not(:disabled) { border-color: rgba(232, 119, 46, .45); }
 }
 :focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
 .lecture h3 { font-size: 18px; line-height: 1.25; margin: 10px 0 6px; letter-spacing: -.2px; overflow-wrap: anywhere; }
@@ -188,9 +188,74 @@ a.card:active { transform: scale(.985); border-color: var(--accent); }
 .lecture.is-new { border-color: rgba(232, 119, 46, .55); }
 .lecture .tag { min-width: 0; }
 .pill.new-pill { flex: none; background: rgba(232, 119, 46, .2); color: var(--accent2); }
+.pill.pinned-pill { display: inline-flex; align-items: center; gap: 5px; flex: none; background: rgba(232, 119, 46, .16); color: var(--accent2); border: 1px solid rgba(232, 119, 46, .4); }
+.pill.pinned-pill .ico { display: grid; place-items: center; }
+.pill.pinned-pill svg { width: 13px; height: 13px; }
+.badge.pinned-badge { color: var(--accent2); border-color: rgba(232, 119, 46, .4); background: rgba(232, 119, 46, .12); font-weight: 700; }
+.lecture.is-pinned, .book-card.is-pinned {
+  border-color: rgba(232, 119, 46, .5);
+  background: linear-gradient(135deg, rgba(232, 119, 46, .1), transparent 55%), linear-gradient(180deg, var(--card2), var(--card));
+  box-shadow: inset 3px 0 0 var(--accent), 0 8px 24px rgba(0, 0, 0, .16);
+}
+/* Переключатель закрепления в форме: вся карточка нажимается, состояние видно по булавке и ползунку. */
+.pin-toggle {
+  position: relative; display: flex; align-items: center; gap: 12px; padding: 13px 14px;
+  border: 1px solid var(--line); border-radius: 16px; background: rgba(8, 12, 28, .45);
+  cursor: pointer; transition: border-color .15s, background .15s;
+}
+.pin-toggle:hover { border-color: rgba(232, 119, 46, .45); }
+.pin-toggle:has(> input:checked) { border-color: rgba(232, 119, 46, .55); background: linear-gradient(135deg, rgba(232, 119, 46, .14), rgba(8, 12, 28, .45) 60%); }
+.pin-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.pin-toggle-ico {
+  width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center;
+  color: var(--muted); background: rgba(255, 255, 255, .04); border: 1px solid var(--line);
+  transition: color .15s, background .15s, border-color .15s;
+}
+.pin-toggle-ico .ico { display: grid; place-items: center; }
+.pin-toggle-ico svg { width: 20px; height: 20px; }
+.pin-toggle:has(> input:checked) .pin-toggle-ico { color: var(--accent2); background: rgba(232, 119, 46, .16); border-color: rgba(232, 119, 46, .4); }
+.pin-toggle-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pin-toggle-title { font-size: 15px; font-weight: 800; color: var(--text); }
+.pin-toggle-hint { font-size: 13px; line-height: 1.35; color: var(--muted); }
+.pin-toggle-switch {
+  position: relative; width: 46px; height: 26px; flex: none; border-radius: 999px;
+  background: rgba(255, 255, 255, .07); border: 1px solid var(--line); transition: background .15s, border-color .15s;
+}
+.pin-toggle-switch::after {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 20px; height: 20px; border-radius: 50%;
+  background: #a7b0cf; transition: transform .15s, background .15s;
+}
+.pin-toggle input:checked ~ .pin-toggle-switch { background: var(--accent); border-color: var(--accent); }
+.pin-toggle input:checked ~ .pin-toggle-switch::after { transform: translateX(20px); background: #fff; }
+.pin-toggle input:focus-visible ~ .pin-toggle-switch { box-shadow: 0 0 0 3px rgba(232, 119, 46, .35); }
+@media (max-width: 400px) { .pin-toggle { gap: 10px; padding: 12px; } .pin-toggle-title { font-size: 14.5px; } }
+.audit-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (max-width: 560px) { .audit-filters { grid-template-columns: 1fr; } }
 
-.chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; scrollbar-width: none; }
+/* Ряд кнопок-фильтров: стрелки и ползунок появляются, только когда кнопки не помещаются. */
+.chips-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 6px; margin: 0 -6px; }
+/* Плавность задаёт анимация в chipScroller (app.js): scroll-behavior тут только мешал бы ей. */
+.chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: none; cursor: grab; user-select: none; -webkit-overflow-scrolling: touch; }
 .chips::-webkit-scrollbar { display: none; }
+.chips.dragging { cursor: grabbing; }
+.chips-arrow {
+  width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 11px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, .04); color: var(--accent2); cursor: pointer;
+  transition: border-color .12s, opacity .12s;
+}
+.chips-arrow .ico { display: grid; place-items: center; }
+.chips-arrow svg { width: 18px; height: 18px; }
+.chips-arrow:disabled { opacity: .3; cursor: default; }
+.chips-track { position: relative; grid-column: 2; height: 14px; margin-top: 2px; cursor: pointer; touch-action: none; }
+.chips-track::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .09); }
+.chips-thumb {
+  position: absolute; top: 4px; height: 6px; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  box-shadow: 0 2px 8px rgba(232, 119, 46, .35);
+}
+.chips-wrap:not(.can-scroll) { grid-template-columns: minmax(0, 1fr); margin: 0; }
+.chips-wrap:not(.can-scroll) .chips { grid-column: 1; }
+.chips-wrap:not(.can-scroll) .chips-arrow, .chips-wrap:not(.can-scroll) .chips-track { display: none; }
 .chip { flex: none; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, .03); color: var(--muted); font-weight: 700; font-size: 14px; cursor: pointer; white-space: nowrap; }
 .chip.active { background: rgba(232, 119, 46, .18); border-color: var(--accent); color: var(--accent2); }
 .chip.check { display: inline-flex; align-items: center; gap: 6px; }
@@ -357,7 +422,8 @@ a.card.book-card { display: flex; gap: 14px; align-items: flex-start; }
   .hero { padding: 32px 34px; }
   .hero-title { font-size: 38px; }
   .hero-sub { font-size: 15.5px; }
-  .chips { margin: 0; padding: 2px 0 8px; }
+  .chips-wrap { margin: 0; }
+  .chips { padding: 2px 2px 8px; }
   #toast { bottom: 28px; }
 }
 @media (min-width: 1200px) {
