@@ -59,10 +59,10 @@ def run(srv):
     tr = admin.post("/api/admin/users", {"full_name": "Иванова А.П."})["user"]
     teacher = Client(srv.port)
     assert teacher.post("/api/login/teacher", {"key": tr["key"]}).status == 200
-    for title, subj in (("Реляционная модель данных", "МДК.01.02 Базы данных"),
-                        ("Сложность алгоритмов", "Основы алгоритмизации"),
-                        ("Введение в SQL", "МДК.01.02 Базы данных")):
-        r = teacher.post("/api/lectures", {"title": title, "subject": subj, "group_ids": [grp["id"]]})
+    for title, subj, pinned in (("Реляционная модель данных", "МДК.01.02 Базы данных", False),
+                                ("Сложность алгоритмов", "Основы алгоритмизации", True),
+                                ("Введение в SQL", "МДК.01.02 Базы данных", False)):
+        r = teacher.post("/api/lectures", {"title": title, "subject": subj, "group_ids": [grp["id"]], "pinned": pinned})
         assert r.status == 201, r.data
     teacher.upload(r["lecture"]["id"], "Конспект.pdf", PDF)
     from urllib.parse import quote as _q
@@ -72,7 +72,7 @@ def run(srv):
         return teacher.post("/api/books", base_d)["book"]
     b_pdf = add_book(title="Основы информационной безопасности", category="ОП.01 Основы ИБ", description="Учебник для СПО")
     teacher.req("POST", "/api/books/%d/file" % b_pdf["id"], raw=PDF, headers={"X-Filename": _q("Основы ИБ.pdf")})
-    add_book(title="Операционные системы", category="МДК.02 Системы", link="https://example.org/os")
+    add_book(title="Операционные системы", category="МДК.02 Системы", link="https://example.org/os", pinned=True)
     b_draft = add_book(title="Черновик без файла", category="МДК.02 Системы")
 
     with sync_playwright() as p:
@@ -94,23 +94,26 @@ def run(srv):
         page.locator(".digit").first.click()
         page.keyboard.type("111111")
         page.wait_for_selector(".error:not([hidden])")
-        check("Неверный код" in page.locator(".error").inner_text(), "неверный код → сообщение об ошибке")
+        check("Неверный код" in page.locator(".error").inner_text() and "Осталось попыток: 7" in page.locator(".error").inner_text(),
+              "неверный код → сообщение и число оставшихся попыток")
         page.locator(".digit").first.click()
         page.keyboard.type(grp["code"])
         page.wait_for_selector(".lecture")
         check(page.locator(".lecture").count() == 3, "студент видит 3 лекции своей группы")
+        check(page.locator(".lecture h3").first.inner_text() == "Сложность алгоритмов" and page.locator(".pinned-pill").count() == 1,
+              "закреплённая лекция показана первой с пометкой «Важно»")
         check("null" not in page.locator(".content").inner_text(), "в списке нет лишнего текста «null»")
         check(page.locator(".new-pill").count() == 0, "первый вход: уже существующие лекции не помечены новыми")
         page.select_option("select[aria-label='Сортировка лекций']", "title")
-        check(page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL", "Реляционная модель данных", "Сложность алгоритмов"],
-              "сортировка по названию расставляет лекции по алфавиту")
+        check(page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов", "Введение в SQL", "Реляционная модель данных"],
+              "сортировка по названию: закреплённая сверху, остальные по алфавиту")
         page.select_option("select[aria-label='Сортировка лекций']", "subject")
-        check(page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL", "Реляционная модель данных", "Сложность алгоритмов"],
-              "сортировка по предмету группирует лекции, внутри предмета сначала новые")
+        check(page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов", "Введение в SQL", "Реляционная модель данных"],
+              "сортировка по предмету: закреплённая сверху, остальные сгруппированы по предмету")
         page.reload()
         page.wait_for_selector(".lecture")
         check(page.locator("select[aria-label='Сортировка лекций']").input_value() == "subject" and
-              page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL", "Реляционная модель данных", "Сложность алгоритмов"] and
+              page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов", "Введение в SQL", "Реляционная модель данных"] and
               page.locator(".new-pill").count() == 0,
               "выбранная сортировка сохраняется после перезагрузки, пометки новых повторно не появляются")
         page.evaluate("localStorage.setItem('lecture-last-visit', '1')")
@@ -279,10 +282,72 @@ def run(srv):
         page.get_by_role("link", name="Книги").click()
         page.wait_for_selector(".book-card")
         check(page.locator(".book-card").count() == 2, "студент видит 2 готовые книги, черновик скрыт")
+        check(page.locator(".book-card h3").first.inner_text() == "Операционные системы" and page.locator(".pinned-badge").count() == 1,
+              "закреплённая книга показана первой с пометкой «Важно»")
         check("Черновик" not in page.locator(".content").inner_text(), "черновика без файла в списке нет")
         check(page.locator(".chip").count() == 3, "кнопки разделов: «Все» и две дисциплины")
         check(page.get_by_role("link", name="Добавить книгу").count() == 0, "студенту кнопки добавления нет")
         page.screenshot(path=str(SHOTS / "07-library.png"))
+        # Временные книги с разными названиями, разделами и датами добавления: проверяем сортировку и ряд разделов.
+        temp_books = []
+        for title, category in (("Языки программирования", "АА.01 Первый раздел"),
+                                ("Алгоритмы и структуры данных", "ЯЯ.02 Последний раздел"),
+                                ("Математический анализ", "ММ.01 Средний раздел")):
+            temp_books.append(add_book(title=title, category=category, link="https://example.org/sort"))
+            time.sleep(1.1)  # дата добавления хранится с точностью до секунды
+        for _ in range(40):
+            if page.locator(".book-card").count() == 5:
+                break
+            time.sleep(0.2)
+        titles = lambda: page.locator(".book-card h3").all_inner_texts()
+        check(titles() == ["Операционные системы", "Алгоритмы и структуры данных", "Математический анализ",
+                           "Основы информационной безопасности", "Языки программирования"],
+              "книги по умолчанию: закреплённая сверху, остальные по названию")
+        page.select_option("select[aria-label='Сортировка книг']", "date")
+        check(titles() == ["Операционные системы", "Математический анализ", "Алгоритмы и структуры данных",
+                           "Языки программирования", "Основы информационной безопасности"],
+              "сортировка книг по дате: закреплённая сверху, остальные сначала новые")
+        page.select_option("select[aria-label='Сортировка книг']", "category")
+        check(titles() == ["Операционные системы", "Языки программирования", "Математический анализ",
+                           "Основы информационной безопасности", "Алгоритмы и структуры данных"],
+              "сортировка книг по разделу: закреплённая сверху, остальные по разделам")
+        page.reload()
+        page.wait_for_selector(".book-card")
+        check(page.locator("select[aria-label='Сортировка книг']").input_value() == "category" and
+              titles()[1] == "Языки программирования",
+              "выбранная сортировка книг сохраняется после перезагрузки")
+        page.wait_for_selector(".chips-wrap.can-scroll")
+        check(page.locator(".chips-track").is_visible(), "длинный ряд разделов: видны стрелки и ползунок")
+        prev_btn = page.get_by_role("button", name="Показать предыдущие кнопки")
+        next_btn = page.get_by_role("button", name="Показать следующие кнопки")
+        check(prev_btn.is_disabled() and not next_btn.is_disabled(),
+              "в начале ряда разделов стрелка влево выключена, вправо доступна")
+        next_btn.click()
+        page.wait_for_timeout(600)
+        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0, "стрелка вправо листает ряд разделов")
+        prev_btn.click()
+        page.wait_for_timeout(800)
+        check(page.locator(".chips").evaluate("el => el.scrollLeft") < 2, "стрелка влево возвращает ряд разделов в начало")
+        track = page.locator(".chips-track").bounding_box()
+        page.mouse.click(track["x"] + track["width"] - 4, track["y"] + track["height"] / 2)
+        page.wait_for_timeout(300)
+        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0, "нажатие на ползунок справа листает ряд разделов")
+        page.locator(".chip", has_text="ЯЯ.02").click()
+        page.wait_for_timeout(300)
+        check(page.locator(".book-card").count() == 1 and page.locator(".chips").evaluate("el => el.scrollLeft") > 0,
+              "после выбора раздела ряд кнопок не прыгает в начало")
+        track = page.locator(".chips-track").bounding_box()
+        page.mouse.click(track["x"] + 4, track["y"] + track["height"] / 2)
+        page.wait_for_timeout(700)
+        page.locator(".chip", has_text="Все").click()
+        page.select_option("select[aria-label='Сортировка книг']", "title")
+        for b in temp_books:
+            teacher.req("DELETE", "/api/books/%d" % b["id"])
+        for _ in range(40):
+            if page.locator(".book-card").count() == 2:
+                break
+            time.sleep(0.2)
+        check(page.locator(".book-card").count() == 2, "временные книги для проверки сортировки удалены")
         page.fill("input[type=search]", "ОПЕРАЦИОН")
         check(page.locator(".book-card").count() == 1, "поиск по названию без учёта регистра")
         page.fill("input[type=search]", "шаньгин")
@@ -348,6 +413,11 @@ def run(srv):
         page.get_by_role("link", name="Добавить книгу").click()
         page.wait_for_selector("form input[type=text]")
         page.screenshot(path=str(SHOTS / "09-book-form.png"))
+        pin = page.locator(".pin-toggle input[type=checkbox]")
+        check(page.locator(".pin-toggle").count() == 1 and not pin.is_checked(),
+              "в форме книги есть выключенный переключатель закрепления")
+        page.locator(".pin-toggle").click()
+        check(pin.is_checked(), "нажатие на карточку закрепления включает его")
         page.get_by_role("button", name="Добавить в библиотеку").click()
         page.wait_for_selector(".error:not([hidden])")
         check("название" in page.locator(".error").inner_text().lower(), "пустую форму не отправить: подсказка про название")
@@ -359,10 +429,13 @@ def run(srv):
         page.get_by_role("button", name="Добавить в библиотеку").click()
         page.wait_for_selector(".book-head")
         check(page.get_by_role("link", name="Читать").count() == 1, "книга добавлена, файл загружен: есть «Читать»")
+        check(page.locator(".pinned-pill").count() == 1, "на странице закреплённой книги есть пометка «Важно»")
         check(page.get_by_role("link", name="Изменить").count() == 1, "автор видит «Изменить»")
         page.get_by_role("link", name="Изменить").click()
         page.wait_for_selector("form input[type=text]")
         check(page.locator("form input[type=text]").nth(0).input_value() == "Компьютерные сети", "форма правки заполнена")
+        check(page.locator(".pin-toggle input[type=checkbox]").is_checked(),
+              "в форме правки закрепление книги осталось включённым")
         ctx.close()
 
 
@@ -439,12 +512,29 @@ def run(srv):
         check("Добавлена книга" in audit_text, "в журнале видна запись о добавлении книги")
         check("Вход" in audit_text, "в журнале видны входы")
         check(tr["key"] not in audit_text and grp["code"] not in audit_text, "в журнале нет ключей и кодов")
+        page.select_option("select[aria-label='Фильтр по действию']", "lecture.created")
+        page.fill("input[aria-label='Фильтр по пользователю']", "Иванова")
+        page.get_by_role("button", name="Применить фильтр").click()
+        page.wait_for_timeout(600)
+        filtered_entries = page.locator(".content .item").all_inner_texts()
+        check(any("Создана лекция" in entry for entry in filtered_entries) and
+              not any("Создана группа" in entry for entry in filtered_entries),
+              "фильтры журнала по действию и пользователю оставляют только нужные записи")
+        export_href = page.get_by_role("link", name="Экспорт CSV").get_attribute("href")
+        check(export_href and "action=lecture.created" in export_href and "actor=" in export_href,
+              "экспорт CSV сохраняет выбранные фильтры")
+        check(page.evaluate("document.documentElement.scrollWidth") <= 360, "фильтры журнала: нет горизонтальной прокрутки")
+        page.get_by_role("button", name="Сбросить").click()
+        page.wait_for_timeout(600)
+        check("Создана группа" in page.locator(".content").inner_text(), "сброс фильтров журнала возвращает все записи")
         page.screenshot(path=str(SHOTS / "11-admin-audit.png"))
         page.get_by_role("button", name="Статистика").click()
         page.wait_for_selector(".stat")
         stats_text = page.locator(".content").inner_text()
         check("Группы" in stats_text and "Преподаватели" in stats_text, "в статистике есть карточки групп и преподавателей")
         check("Входы за 7 дней" in stats_text, "в статистике есть входы за 7 дней")
+        check("Скачивания" in stats_text and "файлы лекций" in stats_text and "книги" in stats_text,
+              "в статистике есть скачивания файлов лекций и книг")
         check(tr["key"] not in stats_text and grp["code"] not in stats_text, "в статистике нет ключей и кодов")
         page.screenshot(path=str(SHOTS / "11-admin-stats.png"))
         extra = admin.post("/api/admin/users", {"full_name": "Тестов Т.Т."})["user"]
@@ -492,6 +582,78 @@ def run(srv):
         page.wait_for_selector(".lecture")
         check(page.locator(".tabbar .tab").count() == 4, "у преподавателя 4 вкладки (лекции, книги, добавить, профиль)")
         page.screenshot(path=str(SHOTS / "06-teacher.png"))
+        page.get_by_role("link", name="Добавить", exact=True).click()
+        page.wait_for_selector(".pin-toggle")
+        pin = page.locator(".pin-toggle input[type=checkbox]")
+        check(not pin.is_checked(), "в форме новой лекции закрепление выключено")
+        page.locator(".pin-toggle").click()
+        check(pin.is_checked(), "переключатель закрепления лекции включается нажатием на карточку")
+        page.screenshot(path=str(SHOTS / "12-lecture-form.png"))
+        page.locator(".pin-toggle").click()
+        check(not pin.is_checked(), "переключатель закрепления лекции выключается повторным нажатием")
+        ctx.close()
+
+        print("== ряд предметов на компьютере")
+        for i in range(8):
+            r = teacher.post("/api/lectures", {"title": "Дополнительная лекция %d" % (i + 1),
+                                               "subject": "МДК.9%d.0%d Очень длинное название предмета %d" % (i, i, i + 1),
+                                               "group_ids": [grp["id"]]})
+            assert r.status == 201, r.data
+        ctx = browser.new_context(viewport={"width": 1280, "height": 800})
+        ctx.add_cookies([{"name": "sid", "value": teacher.cookie, "url": base}])
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base + "/#/")
+        page.wait_for_selector(".lecture")
+        page.wait_for_selector(".chips-wrap.can-scroll")
+        check(page.locator(".chips-track").is_visible(), "на компьютере длинный ряд предметов: виден ползунок")
+        prev_btn = page.get_by_role("button", name="Показать предыдущие кнопки")
+        next_btn = page.get_by_role("button", name="Показать следующие кнопки")
+        check(prev_btn.is_disabled() and not next_btn.is_disabled(),
+              "в начале ряда предметов стрелка влево выключена, вправо доступна")
+        next_btn.click()
+        page.wait_for_timeout(600)
+        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0, "стрелка вправо листает ряд предметов")
+        page.screenshot(path=str(SHOTS / "13-subjects-scroll.png"))
+        prev_btn.click()
+        page.wait_for_timeout(800)
+        check(page.locator(".chips").evaluate("el => el.scrollLeft") < 2, "стрелка влево возвращает ряд предметов в начало")
+        track = page.locator(".chips-track").bounding_box()
+        page.mouse.click(track["x"] + track["width"] - 4, track["y"] + track["height"] / 2)
+        page.wait_for_timeout(90)
+        mid = page.locator(".chips").evaluate("el => el.scrollLeft")
+        page.wait_for_timeout(700)
+        final = page.locator(".chips").evaluate("el => el.scrollLeft")
+        check(0 < mid < final, "нажатие на ползунок справа плавно листает ряд предметов, а не прыгает")
+        page.locator(".chip").last.click()
+        page.wait_for_timeout(300)
+        check(page.locator(".lecture").count() == 1 and page.locator(".chips").evaluate("el => el.scrollLeft") > 0,
+              "после выбора предмета ряд кнопок не прыгает в начало")
+        track = page.locator(".chips-track").bounding_box()
+        page.mouse.click(track["x"] + 4, track["y"] + track["height"] / 2)
+        page.wait_for_timeout(700)
+        page.locator(".chip", has_text="Все").click()
+        check(page.locator(".lecture").count() == 12, "кнопка «Все» снова показывает все лекции преподавателя")
+        chips_box = page.locator(".chips").bounding_box()
+        page.mouse.move(chips_box["x"] + 300, chips_box["y"] + chips_box["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(chips_box["x"] + 140, chips_box["y"] + chips_box["height"] / 2, steps=10)
+        page.mouse.up()
+        page.wait_for_timeout(300)
+        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0 and
+              page.locator(".chip.active").inner_text() == "Все" and page.locator(".lecture").count() == 12,
+              "перетаскивание мышью листает ряд предметов и не нажимает кнопку под курсором")
+        track = page.locator(".chips-track").bounding_box()
+        page.mouse.click(track["x"] + 4, track["y"] + track["height"] / 2)
+        page.wait_for_timeout(700)
+        chips_box = page.locator(".chips").bounding_box()
+        page.mouse.move(chips_box["x"] + chips_box["width"] / 2, chips_box["y"] + chips_box["height"] / 2)
+        page.mouse.wheel(0, 700)
+        page.wait_for_timeout(90)
+        mid = page.locator(".chips").evaluate("el => el.scrollLeft")
+        page.wait_for_timeout(700)
+        final = page.locator(".chips").evaluate("el => el.scrollLeft")
+        check(0 < mid < final, "колесо мыши плавно листает ряд предметов, а не прыгает")
         ctx.close()
 
         check(not errors, "в консоли браузера нет ошибок и нарушений CSP: %s" % errors)

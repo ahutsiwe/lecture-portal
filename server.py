@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import base64
+import csv
 import hashlib
 import hmac
 import http.cookies
+import io
 import json
 import math
 import os
@@ -134,6 +136,7 @@ CREATE TABLE IF NOT EXISTS lectures (
   teacher_id INTEGER NOT NULL REFERENCES users(id),
   video_provider TEXT, video_ref TEXT, video_extra TEXT, video_url TEXT,
   views INTEGER NOT NULL DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,  -- закреплённая лекция («важное») показывается сверху списка
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   version INTEGER NOT NULL DEFAULT 0
@@ -149,6 +152,7 @@ CREATE TABLE IF NOT EXISTS files (
   orig_name TEXT NOT NULL,
   stored_name TEXT NOT NULL UNIQUE,
   size INTEGER NOT NULL,
+  downloads INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 -- Библиотека: общий каталог книг и учебников. Читают все вошедшие, добавляют преподаватели и администратор.
@@ -163,6 +167,8 @@ CREATE TABLE IF NOT EXISTS books (
   source TEXT NOT NULL DEFAULT '',   -- откуда книга и на каком основании размещена (правообладатель, лицензия)
   link TEXT,                         -- ссылка на книгу во внешней библиотеке (по желанию)
   orig_name TEXT, stored_name TEXT UNIQUE, size INTEGER,   -- файл книги (по желанию)
+  pinned INTEGER NOT NULL DEFAULT 0,  -- закреплённая книга («важное») показывается сверху каталога
+  downloads INTEGER NOT NULL DEFAULT 0,
   added_by INTEGER NOT NULL REFERENCES users(id),
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
@@ -241,11 +247,16 @@ def init_db() -> None:
     with db() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
-        # Базы, созданные до поля version: добавляем его на месте, данные не трогаем.
-        for table in ("lectures", "books"):
+        # Базы, созданные до новых полей: добавляем столбцы на месте, данные не трогаем.
+        for table, columns in {
+            "lectures": ("version", "pinned"),
+            "books": ("version", "pinned", "downloads"),
+            "files": ("downloads",),
+        }.items():
             cols = [r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)]
-            if "version" not in cols:
-                conn.execute("ALTER TABLE %s ADD COLUMN version INTEGER NOT NULL DEFAULT 0" % table)
+            for column in columns:
+                if column not in cols:
+                    conn.execute("ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0" % (table, column))
 
 
 # --------------------------------------------------------------------------
@@ -338,16 +349,26 @@ class Limiter:
         with self.lock:
             lst = self._live(key, t)
             if len(lst) >= self.max:
-                return int(self.window - (t - lst[0])) + 1
+                # Блокировка снимется, когда из окна выйдет самая старая из последних max неудач.
+                return max(1, math.ceil(self.window - (t - lst[len(lst) - self.max])))
         return 0
 
-    def fail(self, key: str) -> None:
+    def remaining(self, key: str) -> int:
+        t = time.time()
+        with self.lock:
+            return max(0, self.max - len(self._live(key, t)))
+
+    def fail(self, key: str) -> int:
+        """Записывает неудачу и возвращает, сколько попыток осталось до блокировки."""
         t = time.time()
         with self.lock:
             if len(self.data) > 5000:  # защита от разрастания памяти
                 for k in list(self.data):
                     self._live(k, t)
-            self.data.setdefault(key, []).append(t)
+            lst = self._live(key, t)
+            lst.append(t)
+            self.data[key] = lst
+            return max(0, self.max - len(lst))
 
     def reset(self, key: str) -> None:
         with self.lock:
@@ -534,7 +555,32 @@ def audit_json(row):
 
 
 def fmt_wait(sec: int) -> str:
-    return "%d мин." % max(1, math.ceil(sec / 60))
+    minutes, seconds = divmod(max(1, int(sec)), 60)
+    if not minutes:
+        return "%d сек." % seconds
+    if not seconds:
+        return "%d мин." % minutes
+    return "%d мин. %d сек." % (minutes, seconds)
+
+
+def rate_limited(wait: int) -> ApiError:
+    return ApiError(429, "Слишком много попыток. Осталось попыток: 0. Повторите через %s" % fmt_wait(wait),
+                    "rate_limited", [("Retry-After", str(wait))])
+
+
+def attempts_message(base: str, left: int, wait: int = 0) -> str:
+    if left > 0:
+        return "%s. Осталось попыток: %d" % (base, left)
+    return "%s. Осталось попыток: 0. Повторите через %s" % (base, fmt_wait(wait))
+
+
+def read_pinned(data):
+    """Закрепление («важное» сверху списка): поля нет — None, есть — только true/false."""
+    if "pinned" not in data:
+        return None
+    if not isinstance(data["pinned"], bool):
+        raise ApiError(400, "Закрепление: нужно значение true или false")
+    return int(data["pinned"])
 
 
 def lan_addresses() -> list:
@@ -607,6 +653,7 @@ def serialize_lectures(conn, ctx, rows):
             "id": r["id"], "title": r["title"], "subject": r["subject"], "description": r["description"],
             "teacher": {"id": r["teacher_id"], "name": r["teacher_name"]},
             "created_at": r["created_at"], "updated_at": r["updated_at"], "views": r["views"],
+            "pinned": bool(r["pinned"]),
             "video": video, "files": files[r["id"]],
         }
         if ctx["role"] != "student":
@@ -743,22 +790,22 @@ def login_student(h):
     ip = h.client_ip()
     wait = student_ip_limiter.blocked_for(ip)
     if wait:
-        raise ApiError(429, "Слишком много попыток. Повторите через %s" % fmt_wait(wait), "rate_limited",
-                       [("Retry-After", str(wait))])
+        raise rate_limited(wait)
     if not re.fullmatch(r"\d{6}", code):
         raise ApiError(400, "Код состоит из 6 цифр")
     # Второй уровень: один и тот же неверный код с одного адреса — не больше 8 раз.
     # Опечатки разных студентов с разными кодами общий лимит теперь не забивают так быстро.
     wait = student_code_limiter.blocked_for(ip + ":" + code)
     if wait:
-        raise ApiError(429, "Слишком много попыток. Повторите через %s" % fmt_wait(wait), "rate_limited",
-                       [("Retry-After", str(wait))])
+        raise rate_limited(wait)
     with db() as conn:
         g = conn.execute("SELECT * FROM groups WHERE code=?", (code,)).fetchone()
         if not g:
-            student_ip_limiter.fail(ip)
-            student_code_limiter.fail(ip + ":" + code)  # на успехе счётчик не сбрасываем — иначе его можно «обнулять» своим кодом
-            raise ApiError(401, "Неверный код группы")
+            left = min(student_ip_limiter.fail(ip),
+                       student_code_limiter.fail(ip + ":" + code))  # на успехе счётчик не сбрасываем — иначе его можно «обнулять» своим кодом
+            wait = max(student_ip_limiter.blocked_for(ip),
+                       student_code_limiter.blocked_for(ip + ":" + code)) if not left else 0
+            raise ApiError(401, attempts_message("Неверный код группы", left, wait))
         token = create_session(conn, "student", STUDENT_SESSION_TTL, group_id=g["id"])
         ctx = {"role": "student", "group": dict(g)}
         log_audit(conn, None, "student.login", "Вход студента группы «%s»" % g["name"],
@@ -773,8 +820,7 @@ def login_teacher(h):
     ip = h.client_ip()
     wait = staff_ip_limiter.blocked_for(ip)
     if wait:
-        raise ApiError(429, "Слишком много попыток. Повторите через %s" % fmt_wait(wait), "rate_limited",
-                       [("Retry-After", str(wait))])
+        raise rate_limited(wait)
     key = norm_key(d.get("key", ""))
     if not key:
         raise ApiError(400, "Ключ состоит из 8 латинских букв и цифр, например K7M2-9QXA")
@@ -788,11 +834,12 @@ def login_teacher(h):
             ctx = {"role": "teacher", "user": dict(u)}
             log_audit(conn, ctx, "teacher.login", "Вход преподавателя %s" % u["full_name"], "user", u["id"])
     if failed:
-        staff_ip_limiter.fail(ip)
+        left = staff_ip_limiter.fail(ip)
+        wait = staff_ip_limiter.blocked_for(ip) if not left else 0
         with db() as conn:
             log_audit(conn, None, "teacher.login_failed", "Неудачный вход по ключу, IP %s" % ip,
                       actor_name="Неизвестный ключ", actor_role="teacher")
-        raise ApiError(401, "Неверный ключ")
+        raise ApiError(401, attempts_message("Неверный ключ", left, wait))
     h.set_cookie(token, STAFF_SESSION_TTL)
     return me_payload(ctx)
 
@@ -805,11 +852,9 @@ def login_admin(h):
     if not login or not isinstance(pw, str) or not pw or len(pw) > 200:
         raise ApiError(400, "Введите логин и пароль")
     ip = h.client_ip()
-    for lim, key in ((staff_ip_limiter, ip), (staff_login_limiter, login)):
-        wait = lim.blocked_for(key)
-        if wait:
-            raise ApiError(429, "Слишком много попыток. Повторите через %s" % fmt_wait(wait), "rate_limited",
-                           [("Retry-After", str(wait))])
+    wait = max(staff_ip_limiter.blocked_for(ip), staff_login_limiter.blocked_for(login))
+    if wait:
+        raise rate_limited(wait)
     failed = False
     with db() as conn:
         u = conn.execute("SELECT * FROM users WHERE login=? AND role='admin'", (login,)).fetchone()
@@ -822,12 +867,13 @@ def login_admin(h):
             ctx = {"role": u["role"], "user": dict(u)}
             log_audit(conn, ctx, "admin.login", "Вход администратора %s" % u["login"], "user", u["id"])
     if failed:
-        staff_ip_limiter.fail(ip)
-        staff_login_limiter.fail(login)
+        left = min(staff_ip_limiter.fail(ip), staff_login_limiter.fail(login))
+        wait = max(staff_ip_limiter.blocked_for(ip),
+                   staff_login_limiter.blocked_for(login)) if not left else 0
         with db() as conn:
             log_audit(conn, None, "admin.login_failed", "Неудачный вход в админку: %s, IP %s" % (login, ip),
                       actor_name=login, actor_role="admin")
-        raise ApiError(401, "Неверный логин или пароль")
+        raise ApiError(401, attempts_message("Неверный логин или пароль", left, wait))
     h.set_cookie(token, STAFF_SESSION_TTL)
     return me_payload(ctx)
 
@@ -844,10 +890,11 @@ def change_password(h):
     u = ctx["user"]
     wait = staff_login_limiter.blocked_for(u["login"].lower())
     if wait:
-        raise ApiError(429, "Слишком много попыток. Повторите через %s" % fmt_wait(wait), "rate_limited")
+        raise rate_limited(wait)
     if not verify_password(old, u["pw_hash"]):
-        staff_login_limiter.fail(u["login"].lower())
-        raise ApiError(400, "Текущий пароль указан неверно")
+        left = staff_login_limiter.fail(u["login"].lower())
+        wait = staff_login_limiter.blocked_for(u["login"].lower()) if not left else 0
+        raise ApiError(400, attempts_message("Текущий пароль указан неверно", left, wait))
     if len(new) < 8 or len(new) > 200:
         raise ApiError(400, "Новый пароль: минимум 8 символов")
     if new == old or new.lower() == u["login"].lower():
@@ -890,7 +937,7 @@ def list_lectures(h):
         # но не пропустит изменение
         token = lectures_token(conn, ctx)["token"]
         rows = conn.execute(
-            "%s WHERE %s ORDER BY l.created_at DESC, l.id DESC LIMIT 500" % (LECTURE_SELECT, where), params
+            "%s WHERE %s ORDER BY l.pinned DESC, l.created_at DESC, l.id DESC LIMIT 500" % (LECTURE_SELECT, where), params
         ).fetchall()
         return {"lectures": serialize_lectures(conn, ctx, rows), "token": token}
 
@@ -924,13 +971,14 @@ def create_lecture(h):
     subject = clean_str(d.get("subject"), "Предмет", 1, 100)
     description = clean_str(d.get("description", ""), "Описание", 0, 5000, multiline=True)
     provider, ref, extra, canon = read_video(d)
+    pinned = read_pinned(d) or 0
     with db() as conn:
         gids = read_group_ids(conn, d)
         t = now()
         cur = conn.execute(
             "INSERT INTO lectures (title, subject, description, teacher_id, video_provider, video_ref, video_extra,"
-            " video_url, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (title, subject, description, ctx["user"]["id"], provider, ref, extra, canon, t, t))
+            " video_url, pinned, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (title, subject, description, ctx["user"]["id"], provider, ref, extra, canon, pinned, t, t))
         lid = cur.lastrowid
         conn.executemany("INSERT INTO lecture_groups VALUES (?,?)", [(lid, g) for g in gids])
         row = conn.execute(LECTURE_SELECT + " WHERE l.id=?", (lid,)).fetchone()
@@ -957,6 +1005,9 @@ def update_lecture(h, lid):
             p, r, e, c = read_video(d)
             sets += ["video_provider=?", "video_ref=?", "video_extra=?", "video_url=?"]
             vals += [p, r, e, c]
+        pinned = read_pinned(d)
+        if pinned is not None:
+            sets.append("pinned=?"); vals.append(pinned)
         gids = read_group_ids(conn, d) if "group_ids" in d else None
         sets.append("updated_at=?"); vals.append(now())
         sets.append("version=version+1")
@@ -1099,7 +1150,17 @@ def parse_range(header: str, size: int):
     return start, end
 
 
-def send_stored(h, stored_name, orig_name, allowed):
+def count_download(table, row_id):
+    """Счётчик скачиваний для статистики администратора. Таблица задаётся только кодом сервера.
+    Ошибка счётчика не должна мешать человеку получить файл."""
+    try:
+        with db() as conn:
+            conn.execute("UPDATE %s SET downloads = downloads + 1 WHERE id=?" % table, (row_id,))
+    except Exception:
+        pass
+
+
+def send_stored(h, stored_name, orig_name, allowed, on_download=None):
     """Отдаёт сохранённый файл: с поддержкой докачки (Range), безопасными заголовками и русским именем."""
     if not re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{2,5}", stored_name or ""):
         raise ApiError(404, "Файл не найден")
@@ -1126,6 +1187,10 @@ def send_stored(h, stored_name, orig_name, allowed):
         if r:
             status, (start, end) = 206, r
     length = end - start + 1
+    # Считаем только явное скачивание (?download=1) с начала файла: чтение в браузере,
+    # перемотка видео и докачка частями счётчик не накручивают.
+    if force_dl and on_download and h.command != "HEAD" and start == 0:
+        on_download()
     h.send_response(status)
     h.send_header("Content-Type", mime)
     h.send_header("Content-Length", str(length))
@@ -1157,7 +1222,8 @@ def serve_file(h, fid):
         ).fetchone()
         if not f or not can_view_lecture(conn, ctx, {"id": f["lecture_id"], "teacher_id": f["teacher_id"]}):
             raise ApiError(404, "Файл не найден")
-    return send_stored(h, f["stored_name"], f["orig_name"], ALLOWED)
+    return send_stored(h, f["stored_name"], f["orig_name"], ALLOWED,
+                       on_download=lambda: count_download("files", f["id"]))
 
 
 # ----- библиотека (книги и учебники) -----------------------------------
@@ -1184,7 +1250,8 @@ def book_json(b, ctx):
     return {
         "id": b["id"], "title": b["title"], "authors": b["authors"], "category": b["category"],
         "year": b["year"], "publisher": b["publisher"], "description": b["description"], "source": b["source"],
-        "link": b["link"], "file": file, "added_by": {"id": b["added_by"], "name": b["added_name"]},
+        "link": b["link"], "file": file, "pinned": bool(b["pinned"]),
+        "added_by": {"id": b["added_by"], "name": b["added_name"]},
         "created_at": b["created_at"], "updated_at": b["updated_at"], "can_edit": can_edit_book(ctx, b),
     }
 
@@ -1250,7 +1317,7 @@ def list_books(h):
             where += " AND pylower(b.category) = ?"
             params.append(category.casefold())
         rows = conn.execute(
-            "%s WHERE %s ORDER BY b.created_at DESC, b.id DESC LIMIT %d" % (BOOK_SELECT, where, MAX_BOOKS_LIST), params
+            "%s WHERE %s ORDER BY b.pinned DESC, b.created_at DESC, b.id DESC LIMIT %d" % (BOOK_SELECT, where, MAX_BOOKS_LIST), params
         ).fetchall()
         return {"books": [book_json(r, ctx) for r in rows], "categories": categories, "token": token}
 
@@ -1293,12 +1360,13 @@ def create_book(h):
     description = clean_str(d.get("description", ""), "Описание", 0, 3000, multiline=True)
     source = clean_str(d.get("source", ""), "Источник", 0, 300)
     year, link = read_year(d), read_link(d)
+    pinned = read_pinned(d) or 0
     t = now()
     with db() as conn:
         cur = conn.execute(
-            "INSERT INTO books (title, authors, category, year, publisher, description, source, link, added_by,"
-            " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (title, authors, category, year, publisher, description, source, link, ctx["user"]["id"], t, t))
+            "INSERT INTO books (title, authors, category, year, publisher, description, source, link, pinned, added_by,"
+            " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (title, authors, category, year, publisher, description, source, link, pinned, ctx["user"]["id"], t, t))
         bid = cur.lastrowid
         log_audit(conn, ctx, "book.created", "Добавлена книга «%s» (%s)" % (title, category), "book", bid)
         return 201, {"book": book_json(load_book(conn, ctx, bid), ctx)}
@@ -1319,6 +1387,9 @@ def update_book(h, bid):
             sets.append("year=?"); vals.append(read_year(d))
         if "link" in d:
             sets.append("link=?"); vals.append(read_link(d))
+        pinned = read_pinned(d)
+        if pinned is not None:
+            sets.append("pinned=?"); vals.append(pinned)
         sets.append("updated_at=?"); vals.append(now())
         sets.append("version=version+1")
         conn.execute("UPDATE books SET %s WHERE id=?" % ", ".join(sets), vals + [row["id"]])
@@ -1380,7 +1451,8 @@ def serve_book_file(h, bid):
         row = load_book(conn, h.ctx, bid)
     if not row["stored_name"]:
         raise ApiError(404, "У этой книги нет файла")
-    return send_stored(h, row["stored_name"], row["orig_name"], BOOK_ALLOWED)
+    return send_stored(h, row["stored_name"], row["orig_name"], BOOK_ALLOWED,
+                       on_download=lambda: count_download("books", row["id"]))
 
 
 # ----- группы и пользователи (админ) -----------------------------------
@@ -1534,16 +1606,107 @@ def rotate_integration_key_endpoint(h):
 
 
 # ----- журнал действий (только администратор) ---------------------------
-@route("GET", r"/api/admin/audit", auth="admin")
-def list_audit(h):
+AUDIT_ACTION_LABELS = {
+    "student.login": "Вход студента",
+    "teacher.login": "Вход преподавателя",
+    "teacher.login_failed": "Неудачный вход по ключу",
+    "admin.login": "Вход администратора",
+    "admin.login_failed": "Неудачный вход в админку",
+    "admin.password_changed": "Смена пароля администратора",
+    "admin.password_reset": "Сброс пароля администратора",
+    "group.created": "Создана группа",
+    "group.code_regenerated": "Новый код группы",
+    "group.deleted": "Удалена группа",
+    "teacher.created": "Добавлен преподаватель",
+    "teacher.key_regenerated": "Новый ключ преподавателя",
+    "teacher.enabled": "Преподаватель включён",
+    "teacher.disabled": "Преподаватель отключён",
+    "teacher.deleted": "Удалён преподаватель",
+    "lecture.created": "Создана лекция",
+    "lecture.updated": "Изменена лекция",
+    "lecture.deleted": "Удалена лекция",
+    "lecture.file_added": "Добавлен файл лекции",
+    "lecture.file_deleted": "Удалён файл лекции",
+    "book.created": "Добавлена книга",
+    "book.updated": "Изменена книга",
+    "book.deleted": "Удалена книга",
+    "book.file_added": "Добавлен файл книги",
+    "book.file_replaced": "Заменён файл книги",
+    "book.file_deleted": "Удалён файл книги",
+    "import.completed": "Импорт данных",
+    "books.imported": "Импорт книг",
+}
+
+
+def audit_filter(h, default_limit, max_limit):
     try:
-        limit = int(h.q("limit") or 200)
+        limit = int(h.q("limit") or default_limit)
     except ValueError:
         raise ApiError(400, "limit должен быть числом")
-    limit = max(1, min(limit, 500))
+    limit = max(1, min(limit, max_limit))
+    action = h.q("action").strip()[:100]
+    actor = h.q("actor").strip()[:100]
+    where, params = [], []
+    if action:
+        where.append("action=?")
+        params.append(action)
+    if actor:
+        like = "%" + re.sub(r"([\\%_])", r"\\\1", actor.casefold()) + "%"
+        where.append("pylower(actor_name) LIKE ? ESCAPE '\\'")
+        params.append(like)
+    return limit, (" WHERE " + " AND ".join(where) if where else ""), params
+
+
+@route("GET", r"/api/admin/audit", auth="admin")
+def list_audit(h):
+    limit, where, params = audit_filter(h, 200, 500)
     with db() as conn:
-        rows = conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    return {"entries": [audit_json(r) for r in rows]}
+        rows = conn.execute("SELECT * FROM audit_log%s ORDER BY id DESC LIMIT ?" % where,
+                            params + [limit]).fetchall()
+        total = conn.execute("SELECT COUNT(*) FROM audit_log%s" % where, params).fetchone()[0]
+        actions = [r[0] for r in conn.execute(
+            "SELECT DISTINCT action FROM audit_log ORDER BY action")]
+    return {"entries": [audit_json(r) for r in rows], "total": total, "actions": actions}
+
+
+def audit_csv_cell(value):
+    text = "" if value is None else str(value)
+    # Excel и LibreOffice могут выполнить ячейку как формулу, если она начинается с этих знаков.
+    if text.lstrip()[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+@route("GET", r"/api/admin/audit\.csv", auth="admin")
+def export_audit_csv(h):
+    limit, where, params = audit_filter(h, 10000, 10000)
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM audit_log%s ORDER BY id DESC LIMIT ?" % where,
+                            params + [limit]).fetchall()
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
+    writer.writerow(["Дата и время", "Пользователь", "Роль", "Действие", "Код действия",
+                     "Тип объекта", "ID объекта", "Подробности"])
+    roles = {"admin": "администратор", "teacher": "преподаватель",
+             "student": "студент", "system": "система"}
+    for r in rows:
+        writer.writerow([audit_csv_cell(v) for v in (
+            time.strftime("%d.%m.%Y %H:%M:%S", time.localtime(r["created_at"])),
+            r["actor_name"], roles.get(r["actor_role"], r["actor_role"]),
+            AUDIT_ACTION_LABELS.get(r["action"], r["action"]), r["action"],
+            r["entity_type"], r["entity_id"], r["details"])])
+    # BOM нужен, чтобы Excel сразу понял русскую кодировку UTF-8.
+    body = ("﻿" + out.getvalue()).encode("utf-8")
+    filename = time.strftime("audit-%Y%m%d-%H%M.csv")
+    h.send_response(200)
+    h.send_header("Content-Type", "text/csv; charset=utf-8")
+    h.send_header("Content-Length", str(len(body)))
+    h.send_header("Content-Disposition", 'attachment; filename="%s"' % filename)
+    h.send_header("Cache-Control", "no-store")
+    h.finish_headers()
+    if h.command != "HEAD":
+        h.wfile.write(body)
+    return None
 
 
 # ----- статистика (только администратор) ---------------------------------
@@ -1561,6 +1724,8 @@ def admin_stats(h):
             "SELECT COUNT(*), COALESCE(SUM(size),0) FROM files").fetchone()
         book_files, book_files_size = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(COALESCE(size,0)),0) FROM books WHERE stored_name IS NOT NULL").fetchone()
+        file_downloads = conn.execute("SELECT COALESCE(SUM(downloads),0) FROM files").fetchone()[0]
+        book_downloads = conn.execute("SELECT COALESCE(SUM(downloads),0) FROM books").fetchone()[0]
         audit_total = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
 
         groups_week = conn.execute("SELECT COUNT(*) FROM groups WHERE created_at>=?", (week,)).fetchone()[0]
@@ -1595,8 +1760,11 @@ def admin_stats(h):
         "groups": groups,
         "teachers": {"total": teachers, "active": teachers_active},
         "lectures": {"total": lectures, "views": views, "new_7d": lectures_week},
-        "books": {"total": books, "new_7d": books_week},
-        "files": {"total": files + book_files, "bytes": files_size + book_files_size},
+        "books": {"total": books, "new_7d": books_week, "downloads": book_downloads},
+        "files": {"total": files + book_files, "bytes": files_size + book_files_size,
+                  "downloads": file_downloads + book_downloads},
+        "downloads": {"total": file_downloads + book_downloads,
+                      "lecture_files": file_downloads, "books": book_downloads},
         "audit": audit_total,
         "new_7d": {"groups": groups_week, "teachers": teachers_week},
         "logins": {"total": by_role, "week": by_role_week},
@@ -1619,17 +1787,18 @@ def integration_lectures(h):
         where, params = "lg.group_id = ?", [int(gid)]
     else:
         where, params = "g.name = ?", [gname]
-    sql = ("SELECT l.id, l.title, l.subject, l.created_at, u.full_name AS teacher FROM lectures l "
+    sql = ("SELECT l.id, l.title, l.subject, l.created_at, l.pinned, u.full_name AS teacher FROM lectures l "
            "JOIN users u ON u.id=l.teacher_id JOIN lecture_groups lg ON lg.lecture_id=l.id "
            "JOIN groups g ON g.id=lg.group_id WHERE " + where)
     if subject:
         sql += " AND pylower(l.subject) = ?"
         params.append(subject.casefold())
-    sql += " ORDER BY l.created_at DESC LIMIT 200"
+    sql += " ORDER BY l.pinned DESC, l.created_at DESC LIMIT 200"
     with db() as conn:
         rows = conn.execute(sql, params).fetchall()
     return {"lectures": [{"id": r["id"], "title": r["title"], "subject": r["subject"], "teacher": r["teacher"],
-                          "created_at": r["created_at"], "url": "/#/lecture/%d" % r["id"]} for r in rows]}
+                          "pinned": bool(r["pinned"]), "created_at": r["created_at"],
+                          "url": "/#/lecture/%d" % r["id"]} for r in rows]}
 
 
 # --------------------------------------------------------------------------
@@ -1812,7 +1981,7 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.client_ip()
         wait = api_key_limiter.blocked_for(ip)
         if wait:
-            raise ApiError(429, "Слишком много попыток", "rate_limited", [("Retry-After", str(wait))])
+            raise rate_limited(wait)
         key = self.headers.get("X-API-Key", "")
         with db() as conn:
             row = conn.execute("SELECT value FROM settings WHERE key='api_key_hash'").fetchone()

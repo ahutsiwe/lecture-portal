@@ -372,6 +372,121 @@ class PortalTests(unittest.TestCase):
         self.assertIsInstance(s["recent_logins"], list)
         self.assertGreaterEqual(s["audit"], 1)
 
+    def test_pinned_lecture_and_book_sort_first(self):
+        from urllib.parse import quote
+        g = self.admin.post("/api/admin/groups", {"name": "PIN ТЕСТ"})["group"]
+        t = self.make_teacher("Закреплённый З.З.")
+        s = Client(self.port)
+        self.assertEqual(s.post("/api/login/student", {"code": g["code"]}).status, 200)
+        lecture_ids, book_ids = [], []
+        try:
+            bad = t.post("/api/lectures", {"title": "Плохая", "subject": "s", "group_ids": [g["id"]], "pinned": "yes"})
+            self.assertEqual(bad.status, 400)
+            pinned = t.post("/api/lectures", {"title": "Старая важная", "subject": "s",
+                                              "group_ids": [g["id"]], "pinned": True})["lecture"]
+            regular = t.post("/api/lectures", {"title": "Новая обычная", "subject": "s",
+                                               "group_ids": [g["id"]]})["lecture"]
+            lecture_ids += [pinned["id"], regular["id"]]
+            self.assertTrue(pinned["pinned"])
+            self.assertFalse(regular["pinned"])
+            titles = lambda: [l["title"] for l in s.get("/api/lectures")["lectures"]]
+            self.assertEqual(titles(), ["Старая важная", "Новая обычная"])
+            self.assertEqual(t.req("PUT", "/api/lectures/%d" % pinned["id"], {"pinned": False}).status, 200)
+            self.assertEqual(titles(), ["Новая обычная", "Старая важная"])
+            self.assertEqual(t.req("PUT", "/api/lectures/%d" % pinned["id"], {"pinned": True}).status, 200)
+            self.assertEqual(titles(), ["Старая важная", "Новая обычная"])
+
+            category = "PIN Категория"
+            pinned_book = t.post("/api/books", {"title": "Старая важная книга", "category": category,
+                                                "link": "https://example.org/pinned", "pinned": True})["book"]
+            regular_book = t.post("/api/books", {"title": "Новая обычная книга", "category": category,
+                                                 "link": "https://example.org/regular"})["book"]
+            book_ids += [pinned_book["id"], regular_book["id"]]
+            self.assertTrue(pinned_book["pinned"])
+            self.assertFalse(regular_book["pinned"])
+            book_titles = lambda: [b["title"] for b in s.get("/api/books?category=" + quote(category))["books"]]
+            self.assertEqual(book_titles(), ["Старая важная книга", "Новая обычная книга"])
+            self.assertEqual(t.req("PUT", "/api/books/%d" % pinned_book["id"], {"pinned": False}).status, 200)
+            self.assertEqual(book_titles(), ["Новая обычная книга", "Старая важная книга"])
+        finally:
+            for bid in book_ids:
+                t.req("DELETE", "/api/books/%d" % bid)
+            for lid in lecture_ids:
+                t.req("DELETE", "/api/lectures/%d" % lid)
+            self.admin.req("DELETE", "/api/admin/groups/%d" % g["id"])
+            self.admin.req("DELETE", "/api/admin/users/%d" % t.uid)
+
+    def test_download_counters_only_count_explicit_downloads(self):
+        before = self.admin.get("/api/admin/stats")["downloads"]
+        bid = None
+        try:
+            self.assertEqual(self.sa.get("/files/%d" % self.pdf_id).status, 200)  # чтение в браузере
+            self.assertEqual(self.sa.req("GET", "/files/%d?download=1" % self.pdf_id,
+                                         headers={"Range": "bytes=1-3"}).status, 206)  # докачка не с начала
+            self.assertEqual(self.sa.req("HEAD", "/files/%d?download=1" % self.pdf_id).status, 200)
+            self.assertEqual(self.sa.get("/files/%d?download=1" % self.pdf_id).status, 200)
+
+            book = self.t1.post("/api/books", {"title": "Книга для счётчика скачиваний",
+                                               "category": "Счётчики"})["book"]
+            bid = book["id"]
+            from urllib.parse import quote
+            self.assertEqual(self.t1.req("POST", "/api/books/%d/file" % bid, raw=PDF,
+                                         headers={"X-Filename": quote("счётчик.pdf")}).status, 201)
+            self.assertEqual(self.sa.get("/files/book/%d" % bid).status, 200)
+            self.assertEqual(self.sa.req("GET", "/files/book/%d?download=1" % bid,
+                                         headers={"Range": "bytes=1-3"}).status, 206)
+            self.assertEqual(self.sa.req("HEAD", "/files/book/%d?download=1" % bid).status, 200)
+            self.assertEqual(self.sa.get("/files/book/%d?download=1" % bid).status, 200)
+
+            after = self.admin.get("/api/admin/stats")["downloads"]
+            self.assertEqual(after["lecture_files"], before["lecture_files"] + 1)
+            self.assertEqual(after["books"], before["books"] + 1)
+            self.assertEqual(after["total"], before["total"] + 2)
+        finally:
+            if bid is not None:
+                self.t1.req("DELETE", "/api/books/%d" % bid)
+
+    def test_audit_filters_and_csv_export(self):
+        from urllib.parse import quote
+        self.assertEqual(Client(self.port).get("/api/admin/audit.csv").status, 401)
+        self.assertEqual(self.sa.get("/api/admin/audit.csv").status, 403)
+        self.assertEqual(self.t1.get("/api/admin/audit.csv").status, 403)
+
+        r = self.admin.get("/api/admin/audit?action=lecture.created&actor=" + quote("иванова"))
+        self.assertEqual(r.status, 200, r.data)
+        self.assertTrue(r["entries"])
+        self.assertTrue(all(e["action"] == "lecture.created" for e in r["entries"]))
+        self.assertTrue(all("Иванова" in e["actor"]["name"] for e in r["entries"]))
+        self.assertGreaterEqual(r["total"], len(r["entries"]))
+        self.assertIn("lecture.created", r["actions"])
+        empty = self.admin.get("/api/admin/audit?actor=" + quote("%"))
+        self.assertEqual((empty["total"], empty["entries"]), (0, []))  # % ищется как символ, а не как шаблон
+
+        csv_r = self.admin.get("/api/admin/audit.csv?action=lecture.created&actor=" + quote("Иванова"))
+        self.assertEqual(csv_r.status, 200)
+        self.assertTrue(csv_r.headers.getheader("Content-Type").startswith("text/csv"))
+        self.assertIn("attachment", csv_r.headers.getheader("Content-Disposition"))
+        self.assertIn(".csv", csv_r.headers.getheader("Content-Disposition"))
+        self.assertTrue(csv_r.data.startswith(b"\xef\xbb\xbf"))  # BOM для Excel
+        text = csv_r.data.decode("utf-8-sig")
+        self.assertTrue(text.startswith("Дата и время;Пользователь;Роль;Действие;"))
+        self.assertIn("Создана лекция", text)
+        self.assertIn("Иванова А.П.", text)
+        for secret in (ADMIN_PW, self.t1.key, self.t1.key.replace("-", ""), self.ga["code"]):
+            self.assertNotIn(secret, text)
+
+        # Имя, похожее на формулу Excel, не должно становиться формулой в CSV.
+        g = self.admin.post("/api/admin/groups", {"name": "=Тест"})["group"]
+        try:
+            s = Client(self.port)
+            self.assertEqual(s.post("/api/login/student", {"code": g["code"]}).status, 200)
+            formula_csv = self.admin.get("/api/admin/audit.csv?action=student.login&actor=" + quote("=Тест"))
+            formula_text = formula_csv.data.decode("utf-8-sig")
+            self.assertIn(";'=Тест;студент;", formula_text)
+            self.assertNotIn(g["code"], formula_text)
+        finally:
+            self.admin.req("DELETE", "/api/admin/groups/%d" % g["id"])
+
     def test_teacher_delete_only_without_materials(self):
         t = self.make_teacher("Удаляем У.У.")
         r = self.admin.req("DELETE", "/api/admin/users/%d" % t.uid)
@@ -612,10 +727,15 @@ class RateLimitTests(unittest.TestCase):
             code = admin.post("/api/admin/groups", {"name": "383 ИБ"})["group"]["code"]
             wrong = "100000" if code != "100000" else "100001"
             c = Client(srv.port)
-            statuses = [c.post("/api/login/student", {"code": wrong}).status for _ in range(8)]
-            self.assertEqual(statuses, [401] * 8)
+            responses = [c.post("/api/login/student", {"code": wrong}) for _ in range(8)]
+            self.assertEqual([r.status for r in responses], [401] * 8)
+            self.assertIn("Осталось попыток: 7", responses[0]["error"])
+            self.assertIn("Осталось попыток: 0", responses[-1]["error"])
+            self.assertIn("Повторите через", responses[-1]["error"])
             r = c.post("/api/login/student", {"code": wrong})
             self.assertEqual(r.status, 429)
+            self.assertIn("Осталось попыток: 0", r["error"])
+            self.assertIn("Повторите через", r["error"])
             self.assertTrue(int(r.headers.getheader("Retry-After")) > 0)
             # заблокирован только этот неверный код с этого адреса: верный код пускает — общий лимит адреса (30) ещё не достигнут
             self.assertEqual(c.post("/api/login/student", {"code": code}).status, 200)
@@ -662,9 +782,15 @@ class RateLimitTests(unittest.TestCase):
             key = admin.post("/api/admin/users", {"full_name": "Иванова А.П."})["user"]["key"]
             wrong = "AAAA-AAAA" if key != "AAAA-AAAA" else "BBBB-BBBB"
             c = Client(srv.port)
-            self.assertEqual([c.post("/api/login/teacher", {"key": wrong}).status for _ in range(10)], [401] * 10)
+            responses = [c.post("/api/login/teacher", {"key": wrong}) for _ in range(10)]
+            self.assertEqual([r.status for r in responses], [401] * 10)
+            self.assertIn("Осталось попыток: 9", responses[0]["error"])
+            self.assertIn("Осталось попыток: 0", responses[-1]["error"])
+            self.assertIn("Повторите через", responses[-1]["error"])
             r = c.post("/api/login/teacher", {"key": wrong})
             self.assertEqual(r.status, 429)
+            self.assertIn("Осталось попыток: 0", r["error"])
+            self.assertIn("Повторите через", r["error"])
             self.assertTrue(int(r.headers.getheader("Retry-After")) > 0)
             self.assertEqual(c.post("/api/login/teacher", {"key": key}).status, 429)  # пока блокировка — даже верный ключ не пускает
         finally:
@@ -674,9 +800,15 @@ class RateLimitTests(unittest.TestCase):
         srv = Server()
         try:
             c = Client(srv.port)
-            statuses = [c.post("/api/login/admin", {"login": "admin", "password": "bad-%d" % i}).status for i in range(10)]
-            self.assertEqual(statuses, [401] * 10)
-            self.assertEqual(c.post("/api/login/admin", {"login": "admin", "password": ADMIN_PW}).status, 429)
+            responses = [c.post("/api/login/admin", {"login": "admin", "password": "bad-%d" % i}) for i in range(10)]
+            self.assertEqual([r.status for r in responses], [401] * 10)
+            self.assertIn("Осталось попыток: 9", responses[0]["error"])
+            self.assertIn("Осталось попыток: 0", responses[-1]["error"])
+            self.assertIn("Повторите через", responses[-1]["error"])
+            blocked = c.post("/api/login/admin", {"login": "admin", "password": ADMIN_PW})
+            self.assertEqual(blocked.status, 429)
+            self.assertIn("Осталось попыток: 0", blocked["error"])
+            self.assertIn("Повторите через", blocked["error"])
         finally:
             srv.stop()
 
