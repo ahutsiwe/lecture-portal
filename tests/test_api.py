@@ -712,13 +712,19 @@ class PortalTests(unittest.TestCase):
         self.assertTrue(cd.startswith("attachment"))
         self.assertIn("filename*=UTF-8''%D0%9A%D0%BE%D0%BD%D1%81%D0%BF%D0%B5%D0%BA%D1%82.pdf", cd)
 
-    def test_deleting_lecture_removes_files_from_disk(self):
+    def test_deleting_lecture_keeps_files_until_trash_is_emptied(self):
         r = self.t1.post("/api/lectures", {"title": "tmp", "subject": "s", "group_ids": [self.ga["id"]]})
         lid = r["lecture"]["id"]
         self.t1.upload(lid, "a.pdf", PDF)
         before = len(list((self.srv.data / "uploads").iterdir()))
-        self.assertEqual(self.t1.req("DELETE", "/api/lectures/%d" % lid).status, 200)
-        self.assertEqual(len(list((self.srv.data / "uploads").iterdir())), before - 1)
+        deleted = self.t1.req("DELETE", "/api/lectures/%d" % lid)
+        self.assertEqual(deleted.status, 200)
+        self.assertTrue(deleted["trashed"])
+        self.assertEqual(len(list((self.srv.data / "uploads").iterdir())), before,
+                         "в корзине файл сохраняется для восстановления")
+        self.assertEqual(self.t1.req("DELETE", "/api/trash/lectures/%d" % lid).status, 200)
+        self.assertEqual(len(list((self.srv.data / "uploads").iterdir())), before - 1,
+                         "окончательное удаление из корзины убирает файл с диска")
 
     # ---------- статика и интеграция
     def test_static_path_traversal(self):
@@ -1143,9 +1149,15 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.stored_files(), before)
         self.assertEqual(self.student.get("/api/books/%d" % b["id"]).status, 404)  # без файла и ссылки — снова скрыта
         self.put_file(self.t1, b["id"], "v3.pdf", PDF)
-        self.assertEqual(self.t1.req("DELETE", "/api/books/%d" % b["id"]).status, 200)
-        self.assertEqual(self.stored_files(), before)
+        deleted = self.t1.req("DELETE", "/api/books/%d" % b["id"])
+        self.assertEqual(deleted.status, 200)
+        self.assertTrue(deleted["trashed"])
+        self.assertEqual(len(self.stored_files()), len(before) + 1,
+                         "в корзине файл книги сохраняется для восстановления")
         self.assertEqual(self.t1.get("/api/books/%d" % b["id"]).status, 404)
+        self.assertEqual(self.t1.req("DELETE", "/api/trash/books/%d" % b["id"]).status, 200)
+        self.assertEqual(self.stored_files(), before,
+                         "окончательное удаление из корзины убирает файл книги с диска")
 
     # ---------- права
     def test_permissions(self):
@@ -1310,6 +1322,206 @@ class LibraryTests(unittest.TestCase):
         fid = self.t1.upload(lec["id"], "л.pdf", PDF)["file"]["id"]
         self.assertEqual(self.t2.get("/files/%d" % fid).status, 404)
         self.assertEqual(self.student.get("/files/%d" % fid).status, 200)
+
+
+class TrashAndMyStatsTests(unittest.TestCase):
+    """Корзина на 30 дней и личная статистика преподавателя."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = Server()
+        cls.port = cls.srv.port
+        cls.admin = Client(cls.port)
+        assert cls.admin.post("/api/login/admin", {"login": "admin", "password": ADMIN_PW}).status == 200
+        cls.group = cls.admin.post("/api/admin/groups", {"name": "383 ИБ"})["group"]
+        cls.student = Client(cls.port)
+        assert cls.student.post("/api/login/student", {"code": cls.group["code"]}).status == 200
+        cls.teacher_no = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.stop()
+
+    def make_teacher(self):
+        type(self).teacher_no += 1
+        r = self.admin.post("/api/admin/users", {"full_name": "Преподаватель %d" % self.teacher_no})
+        self.assertEqual(r.status, 201, r.data)
+        c = Client(self.port)
+        self.assertEqual(c.post("/api/login/teacher", {"key": r["user"]["key"]}).status, 200)
+        c.uid, c.key = r["user"]["id"], r["user"]["key"]
+        return c
+
+    def make_lecture(self, who, title="Лекция", with_file=False):
+        r = who.post("/api/lectures", {"title": title, "subject": "Предмет", "group_ids": [self.group["id"]]})
+        self.assertEqual(r.status, 201, r.data)
+        lec = r["lecture"]
+        if with_file:
+            up = who.upload(lec["id"], "конспект.pdf", PDF)
+            self.assertEqual(up.status, 201, up.data)
+            lec["file_id"] = up["file"]["id"]
+        return lec
+
+    def put_book_file(self, who, bid, name="книга.pdf"):
+        from urllib.parse import quote
+        return who.req("POST", "/api/books/%d/file" % bid, raw=PDF, headers={"X-Filename": quote(name)})
+
+    def make_book(self, who, title="Книга", with_file=False):
+        r = who.post("/api/books", {"title": title, "authors": "Автор А.А.", "category": "Раздел"})
+        self.assertEqual(r.status, 201, r.data)
+        book = r["book"]
+        if with_file:
+            self.assertEqual(self.put_book_file(who, book["id"]).status, 201)
+        return book
+
+    def stored_files(self):
+        return sorted(p.name for p in (self.srv.data / "uploads").glob("*") if p.suffix != ".part")
+
+    def audit_actions(self, entity_type, entity_id):
+        entries = self.admin.get("/api/admin/audit?limit=500")["entries"]
+        return [e for e in entries if e["entity_type"] == entity_type and e["entity_id"] == entity_id]
+
+    def test_trash_hides_materials_then_restores_and_purges_them(self):
+        t, other = self.make_teacher(), self.make_teacher()
+        lec = self.make_lecture(t, "Лекция в корзину", with_file=True)
+        book = self.make_book(t, "Книга в корзину", with_file=True)
+        self.assertEqual(self.student.get("/api/lectures/%d" % lec["id"]).status, 200)
+        self.assertEqual(self.student.get("/files/%d" % lec["file_id"]).status, 200)
+        self.assertEqual(self.student.get("/api/books/%d" % book["id"]).status, 200)
+        group_before = [g for g in t.get("/api/groups")["groups"] if g["id"] == self.group["id"]][0]["lectures"]
+        stats_before = self.admin.get("/api/admin/stats")
+
+        deleted_lec = t.req("DELETE", "/api/lectures/%d" % lec["id"])
+        deleted_book = t.req("DELETE", "/api/books/%d" % book["id"])
+        for r in (deleted_lec, deleted_book):
+            self.assertEqual(r.status, 200, r.data)
+            self.assertTrue(r["trashed"])
+            self.assertGreater(r["restore_until"], time.time() + 29 * 86400)
+
+        # Обычные списки, страницы, файлы, интеграция и статистика корзину не показывают.
+        self.assertNotIn(lec["id"], [x["id"] for x in self.student.get("/api/lectures")["lectures"]])
+        self.assertNotIn(book["id"], [x["id"] for x in t.get("/api/books")["books"]])
+        for who in (self.student, t, self.admin):
+            self.assertEqual(who.get("/api/lectures/%d" % lec["id"]).status, 404)
+            self.assertEqual(who.get("/files/%d" % lec["file_id"]).status, 404)
+            self.assertEqual(who.get("/api/books/%d" % book["id"]).status, 404)
+            self.assertEqual(who.get("/files/book/%d" % book["id"]).status, 404)
+        integration = Client(self.port).get("/api/integration/lectures?group_id=%d" % self.group["id"],
+                                            headers={"X-API-Key": API_KEY})
+        self.assertNotIn(lec["id"], [x["id"] for x in integration["lectures"]])
+        group_after = [g for g in t.get("/api/groups")["groups"] if g["id"] == self.group["id"]][0]["lectures"]
+        self.assertEqual(group_after, group_before - 1)
+        stats_after = self.admin.get("/api/admin/stats")
+        self.assertEqual(stats_after["lectures"]["total"], stats_before["lectures"]["total"] - 1)
+        self.assertEqual(stats_after["books"]["total"], stats_before["books"]["total"] - 1)
+
+        # В корзине материал нельзя править обычными маршрутами или дополнять файлами.
+        self.assertEqual(t.req("PUT", "/api/lectures/%d" % lec["id"], {"title": "Новое"}).status, 404)
+        self.assertEqual(t.upload(lec["id"], "ещё.pdf", PDF).status, 404)
+        self.assertEqual(t.req("DELETE", "/api/files/%d" % lec["file_id"]).status, 404)
+        self.assertEqual(t.req("PUT", "/api/books/%d" % book["id"], {"title": "Новое"}).status, 404)
+        self.assertEqual(self.put_book_file(t, book["id"], "ещё.pdf").status, 404)
+        self.assertEqual(t.req("DELETE", "/api/books/%d/file" % book["id"]).status, 404)
+
+        trash = t.get("/api/trash")
+        self.assertEqual(trash.status, 200, trash.data)
+        self.assertEqual(trash["retention_days"], 30)
+        self.assertEqual({(x["type"], x["id"]) for x in trash["items"]},
+                         {("lecture", lec["id"]), ("book", book["id"])})
+        self.assertTrue(all(x["days_left"] == 30 for x in trash["items"]))
+        self.assertEqual(other.get("/api/trash")["items"], [], "чужая корзина преподавателю не видна")
+        admin_ids = {(x["type"], x["id"]) for x in self.admin.get("/api/trash")["items"]}
+        self.assertIn(("lecture", lec["id"]), admin_ids)
+        self.assertIn(("book", book["id"]), admin_ids)
+        self.assertEqual(self.student.get("/api/trash").status, 403)
+        self.assertEqual(Client(self.port).get("/api/trash").status, 401)
+        for method, path in (("POST", "/api/trash/lectures/%d/restore" % lec["id"]),
+                             ("DELETE", "/api/trash/lectures/%d" % lec["id"]),
+                             ("POST", "/api/trash/books/%d/restore" % book["id"]),
+                             ("DELETE", "/api/trash/books/%d" % book["id"])):
+            self.assertEqual(other.req(method, path).status, 404, path)
+        user = [u for u in self.admin.get("/api/admin/users")["users"] if u["id"] == t.uid][0]
+        self.assertEqual((user["lectures"], user["books"], user["trash"]), (0, 0, 2))
+
+        # Восстановление возвращает лекцию вместе с группой и файлом.
+        self.assertEqual(t.post("/api/trash/lectures/%d/restore" % lec["id"]).status, 200)
+        self.assertEqual(self.student.get("/api/lectures/%d" % lec["id"]).status, 200)
+        self.assertEqual(self.student.get("/files/%d" % lec["file_id"]).status, 200)
+        self.assertEqual(t.req("DELETE", "/api/lectures/%d" % lec["id"]).status, 200)
+
+        before = self.stored_files()
+        self.assertEqual(t.req("DELETE", "/api/trash/lectures/%d" % lec["id"]).status, 200)
+        self.assertEqual(len(self.stored_files()), len(before) - 1)
+        self.assertEqual(t.req("DELETE", "/api/trash/books/%d" % book["id"]).status, 200)
+        self.assertEqual(len(self.stored_files()), len(before) - 2)
+        self.assertEqual(t.get("/api/trash")["items"], [])
+        lec_actions = [e["action"] for e in self.audit_actions("lecture", lec["id"])]
+        self.assertTrue({"lecture.deleted", "lecture.restored", "lecture.purged"}.issubset(lec_actions))
+        book_actions = [e["action"] for e in self.audit_actions("book", book["id"])]
+        self.assertTrue({"book.deleted", "book.purged"}.issubset(book_actions))
+
+    def test_my_stats_contains_only_own_active_materials(self):
+        t, other = self.make_teacher(), self.make_teacher()
+        lec = self.make_lecture(t, "Своя лекция", with_file=True)
+        book = self.make_book(t, "Своя книга", with_file=True)
+        other_lec = self.make_lecture(other, "Чужая лекция", with_file=True)
+        other_book = self.make_book(other, "Чужая книга", with_file=True)
+        trashed = self.make_lecture(t, "Лекция в корзине")
+        self.student.get("/api/lectures/%d" % lec["id"])
+        self.student.get("/api/lectures/%d" % lec["id"])
+        self.student.get("/files/%d?download=1" % lec["file_id"])
+        self.student.get("/files/%d" % lec["file_id"])  # обычное открытие скачиванием не считается
+        self.student.get("/files/book/%d?download=1" % book["id"])
+        self.assertEqual(t.req("DELETE", "/api/lectures/%d" % trashed["id"]).status, 200)
+
+        s = t.get("/api/my/stats")
+        self.assertEqual(s.status, 200, s.data)
+        self.assertEqual(s["lectures"]["total"], 1)
+        self.assertEqual(s["lectures"]["views"], 2)
+        self.assertEqual(s["lectures"]["downloads"], 1)
+        self.assertEqual([x["id"] for x in s["lectures"]["items"]], [lec["id"]])
+        self.assertEqual(s["lectures"]["items"][0]["files_count"], 1)
+        self.assertEqual(s["lectures"]["items"][0]["groups_count"], 1)
+        self.assertEqual(s["books"]["total"], 1)
+        self.assertEqual(s["books"]["downloads"], 1)
+        self.assertEqual([x["id"] for x in s["books"]["items"]], [book["id"]])
+        self.assertTrue(s["books"]["items"][0]["has_file"])
+        self.assertEqual(s["trash"], {"total": 1, "retention_days": 30})
+        other_stats = other.get("/api/my/stats")
+        self.assertEqual([x["id"] for x in other_stats["lectures"]["items"]], [other_lec["id"]])
+        self.assertEqual([x["id"] for x in other_stats["books"]["items"]], [other_book["id"]])
+        self.assertEqual(self.student.get("/api/my/stats").status, 403)
+        self.assertEqual(Client(self.port).get("/api/my/stats").status, 401)
+
+    def test_expired_trash_is_purged_with_files(self):
+        t = self.make_teacher()
+        lec = self.make_lecture(t, "Просроченная лекция", with_file=True)
+        book = self.make_book(t, "Просроченная книга", with_file=True)
+        t.req("DELETE", "/api/lectures/%d" % lec["id"])
+        t.req("DELETE", "/api/books/%d" % book["id"])
+        before = self.stored_files()
+        old = int(time.time()) - 31 * 86400
+        with sqlite3.connect(self.srv.data / "portal.db") as conn:
+            conn.execute("UPDATE lectures SET deleted_at=? WHERE id=?", (old, lec["id"]))
+            conn.execute("UPDATE books SET deleted_at=? WHERE id=?", (old, book["id"]))
+        self.assertEqual(t.get("/api/trash")["items"], [], "просроченное чистится перед показом корзины")
+        self.assertEqual(len(self.stored_files()), len(before) - 2)
+        self.assertEqual(t.post("/api/trash/lectures/%d/restore" % lec["id"]).status, 404)
+        for entity_type, entity_id in (("lecture", lec["id"]), ("book", book["id"])):
+            purged = [e for e in self.audit_actions(entity_type, entity_id)
+                      if e["action"] == entity_type + ".purged"]
+            self.assertEqual(len(purged), 1)
+            self.assertEqual(purged[0]["actor"]["name"], "Система")
+
+    def test_teacher_with_trash_cannot_be_deleted(self):
+        t = self.make_teacher()
+        lec = self.make_lecture(t, "Единственная лекция")
+        self.assertEqual(t.req("DELETE", "/api/lectures/%d" % lec["id"]).status, 200)
+        r = self.admin.req("DELETE", "/api/admin/users/%d" % t.uid)
+        self.assertEqual(r.status, 409, r.data)
+        self.assertIn("в корзине 1", r["error"])
+        self.assertEqual(self.admin.req("DELETE", "/api/trash/lectures/%d" % lec["id"]).status, 200,
+                         "администратор может окончательно удалить материал из чужой корзины")
+        self.assertEqual(self.admin.req("DELETE", "/api/admin/users/%d" % t.uid).status, 200)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,7 @@ BOOK_ALLOWED = {
     ".djvu": ("image/vnd.djvu", False),
 }
 MAX_BOOKS_LIST = 1000
+TRASH_RETENTION_DAYS = 30  # удалённая лекция или книга хранится в корзине 30 дней, потом удаляется окончательно
 
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -137,6 +138,8 @@ CREATE TABLE IF NOT EXISTS lectures (
   video_provider TEXT, video_ref TEXT, video_extra TEXT, video_url TEXT,
   views INTEGER NOT NULL DEFAULT 0,
   pinned INTEGER NOT NULL DEFAULT 0,  -- закреплённая лекция («важное») показывается сверху списка
+  deleted_at INTEGER NOT NULL DEFAULT 0,  -- 0 — лекция опубликована; иначе время перемещения в корзину
+  deleted_by INTEGER NOT NULL DEFAULT 0,  -- кто переместил в корзину (id пользователя; 0 — никто)
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   version INTEGER NOT NULL DEFAULT 0
@@ -168,6 +171,8 @@ CREATE TABLE IF NOT EXISTS books (
   link TEXT,                         -- ссылка на книгу во внешней библиотеке (по желанию)
   orig_name TEXT, stored_name TEXT UNIQUE, size INTEGER,   -- файл книги (по желанию)
   pinned INTEGER NOT NULL DEFAULT 0,  -- закреплённая книга («важное») показывается сверху каталога
+  deleted_at INTEGER NOT NULL DEFAULT 0,  -- 0 — книга в каталоге; иначе время перемещения в корзину
+  deleted_by INTEGER NOT NULL DEFAULT 0,  -- кто переместил в корзину (id пользователя; 0 — никто)
   downloads INTEGER NOT NULL DEFAULT 0,
   added_by INTEGER NOT NULL REFERENCES users(id),
   created_at INTEGER NOT NULL,
@@ -236,6 +241,43 @@ def db():
         conn.close()
 
 
+def purge_expired_trash(conn):
+    """Окончательно удаляет лекции и книги, пролежавшие в корзине дольше срока хранения.
+
+    Возвращает имена файлов, которые нужно убрать с диска после завершения транзакции:
+    если транзакция откатится, записи останутся и файлы не пропадут раньше времени."""
+    cutoff = now() - TRASH_RETENTION_DAYS * 86400
+    names = []
+    lectures = conn.execute(
+        "SELECT id, title, subject FROM lectures WHERE deleted_at>0 AND deleted_at<=?", (cutoff,)).fetchall()
+    for lec in lectures:
+        names += [r["stored_name"] for r in conn.execute(
+            "SELECT stored_name FROM files WHERE lecture_id=?", (lec["id"],))]
+        conn.execute("DELETE FROM lectures WHERE id=?", (lec["id"],))
+        log_audit(conn, None, "lecture.purged",
+                  "Лекция «%s» (%s) окончательно удалена из корзины по истечении %d дней"
+                  % (lec["title"], lec["subject"], TRASH_RETENTION_DAYS),
+                  "lecture", lec["id"], actor_name="Система", actor_role="system")
+    books = conn.execute(
+        "SELECT id, title, category, stored_name FROM books WHERE deleted_at>0 AND deleted_at<=?", (cutoff,)).fetchall()
+    for book in books:
+        if book["stored_name"]:
+            names.append(book["stored_name"])
+        conn.execute("DELETE FROM books WHERE id=?", (book["id"],))
+        log_audit(conn, None, "book.purged",
+                  "Книга «%s» (%s) окончательно удалена из корзины по истечении %d дней"
+                  % (book["title"], book["category"], TRASH_RETENTION_DAYS),
+                  "book", book["id"], actor_name="Система", actor_role="system")
+    return names
+
+
+def purge_expired_trash_now() -> None:
+    """Чистит просроченную корзину отдельной транзакцией (перед показом корзины и действиями с ней)."""
+    with db() as conn:
+        names = purge_expired_trash(conn)
+    remove_stored(names)
+
+
 def init_db() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -249,14 +291,16 @@ def init_db() -> None:
         conn.executescript(SCHEMA)
         # Базы, созданные до новых полей: добавляем столбцы на месте, данные не трогаем.
         for table, columns in {
-            "lectures": ("version", "pinned"),
-            "books": ("version", "pinned", "downloads"),
+            "lectures": ("version", "pinned", "deleted_at", "deleted_by"),
+            "books": ("version", "pinned", "downloads", "deleted_at", "deleted_by"),
             "files": ("downloads",),
         }.items():
             cols = [r[1] for r in conn.execute("PRAGMA table_info(%s)" % table)]
             for column in columns:
                 if column not in cols:
                     conn.execute("ALTER TABLE %s ADD COLUMN %s INTEGER NOT NULL DEFAULT 0" % (table, column))
+        expired_files = purge_expired_trash(conn)
+    remove_stored(expired_files)
 
 
 # --------------------------------------------------------------------------
@@ -606,6 +650,12 @@ def lan_addresses() -> list:
 
 
 def can_view_lecture(conn, ctx, lec) -> bool:
+    try:
+        deleted_at = lec["deleted_at"]
+    except (KeyError, IndexError):
+        deleted_at = 0
+    if deleted_at:
+        return False  # лекция в корзине не открывается по обычной ссылке ни у кого
     if ctx["role"] == "admin":
         return True
     if ctx["role"] == "teacher":
@@ -616,6 +666,12 @@ def can_view_lecture(conn, ctx, lec) -> bool:
 
 
 def can_edit_lecture(ctx, lec) -> bool:
+    try:
+        deleted_at = lec["deleted_at"]
+    except (KeyError, IndexError):
+        deleted_at = 0
+    if deleted_at:
+        return False  # в корзине лекцию нельзя править или дополнять файлами, только восстановить или удалить
     return ctx["role"] == "admin" or (ctx["role"] == "teacher" and lec["teacher_id"] == ctx["user"]["id"])
 
 
@@ -668,10 +724,11 @@ LECTURE_SELECT = ("SELECT l.*, u.full_name AS teacher_name FROM lectures l "
 
 def visible_where(ctx):
     if ctx["role"] == "admin":
-        return "1=1", []
+        return "l.deleted_at = 0", []
     if ctx["role"] == "teacher":
-        return "l.teacher_id = ?", [ctx["user"]["id"]]
-    return "l.id IN (SELECT lecture_id FROM lecture_groups WHERE group_id = ?)", [ctx["group"]["id"]]
+        return "l.deleted_at = 0 AND l.teacher_id = ?", [ctx["user"]["id"]]
+    return ("l.deleted_at = 0 AND l.id IN (SELECT lecture_id FROM lecture_groups WHERE group_id = ?)",
+            [ctx["group"]["id"]])
 
 
 def read_group_ids(conn, data):
@@ -1031,15 +1088,19 @@ def remove_stored(names):
 
 @route("DELETE", r"/api/lectures/(\d+)", auth="staff")
 def delete_lecture(h, lid):
+    """Перемещает лекцию в корзину: файлы и связи с группами сохраняются для восстановления."""
+    deleted_at = now()
     with db() as conn:
         row = conn.execute("SELECT * FROM lectures WHERE id=?", (int(lid),)).fetchone()
-        if not row or not can_edit_lecture(h.ctx, row):
+        if not row or row["deleted_at"] or not can_edit_lecture(h.ctx, row):
             raise ApiError(404, "Лекция не найдена")
-        names = [r["stored_name"] for r in conn.execute("SELECT stored_name FROM files WHERE lecture_id=?", (row["id"],))]
-        conn.execute("DELETE FROM lectures WHERE id=?", (row["id"],))
-        log_audit(conn, h.ctx, "lecture.deleted", "Удалена лекция «%s» (%s)" % (row["title"], row["subject"]), "lecture", row["id"])
-    remove_stored(names)
-    return {"ok": True}
+        conn.execute(
+            "UPDATE lectures SET deleted_at=?, deleted_by=?, updated_at=?, version=version+1 WHERE id=?",
+            (deleted_at, h.ctx["user"]["id"], deleted_at, row["id"]))
+        log_audit(conn, h.ctx, "lecture.deleted",
+                  "Удалена лекция «%s» (%s): перемещена в корзину на %d дней"
+                  % (row["title"], row["subject"], TRASH_RETENTION_DAYS), "lecture", row["id"])
+    return {"ok": True, "trashed": True, "restore_until": deleted_at + TRASH_RETENTION_DAYS * 86400}
 
 
 # ----- файлы ------------------------------------------------------------
@@ -1121,7 +1182,7 @@ def upload_file(h, lid):
 def delete_file(h, fid):
     with db() as conn:
         f = conn.execute(
-            "SELECT f.*, l.teacher_id, l.title AS lecture_title FROM files f JOIN lectures l ON l.id=f.lecture_id WHERE f.id=?", (int(fid),)
+            "SELECT f.*, l.teacher_id, l.deleted_at, l.title AS lecture_title FROM files f JOIN lectures l ON l.id=f.lecture_id WHERE f.id=?", (int(fid),)
         ).fetchone()
         if not f or not can_edit_lecture(h.ctx, f):
             raise ApiError(404, "Файл не найден")
@@ -1218,9 +1279,10 @@ def serve_file(h, fid):
     ctx = h.ctx
     with db() as conn:
         f = conn.execute(
-            "SELECT f.*, l.teacher_id FROM files f JOIN lectures l ON l.id=f.lecture_id WHERE f.id=?", (int(fid),)
+            "SELECT f.*, l.teacher_id, l.deleted_at FROM files f JOIN lectures l ON l.id=f.lecture_id WHERE f.id=?", (int(fid),)
         ).fetchone()
-        if not f or not can_view_lecture(conn, ctx, {"id": f["lecture_id"], "teacher_id": f["teacher_id"]}):
+        if not f or not can_view_lecture(conn, ctx, {"id": f["lecture_id"], "teacher_id": f["teacher_id"],
+                                                     "deleted_at": f["deleted_at"]}):
             raise ApiError(404, "Файл не найден")
     return send_stored(h, f["stored_name"], f["orig_name"], ALLOWED,
                        on_download=lambda: count_download("files", f["id"]))
@@ -1231,13 +1293,20 @@ BOOK_SELECT = "SELECT b.*, u.full_name AS added_name FROM books b JOIN users u O
 
 
 def book_where(ctx):
-    """Студенты видят только готовые книги (есть файл или ссылка); преподаватели и админ — все, чтобы дозагрузить файл."""
+    """Студенты видят только готовые книги (есть файл или ссылка); преподаватели и админ — все, чтобы дозагрузить файл.
+    Книги в корзине не видны никому в обычном каталоге."""
     if ctx["role"] == "student":
-        return "(b.stored_name IS NOT NULL OR b.link IS NOT NULL)", []
-    return "1=1", []
+        return "b.deleted_at = 0 AND (b.stored_name IS NOT NULL OR b.link IS NOT NULL)", []
+    return "b.deleted_at = 0", []
 
 
 def can_edit_book(ctx, b) -> bool:
+    try:
+        deleted_at = b["deleted_at"]
+    except (KeyError, IndexError):
+        deleted_at = 0
+    if deleted_at:
+        return False  # в корзине книгу нельзя править или дополнять файлом, только восстановить или удалить
     return ctx["role"] == "admin" or (ctx["role"] == "teacher" and b["added_by"] == ctx["user"]["id"])
 
 
@@ -1400,12 +1469,17 @@ def update_book(h, bid):
 
 @route("DELETE", r"/api/books/(\d+)", auth="staff")
 def delete_book(h, bid):
+    """Перемещает книгу в корзину: файл сохраняется для восстановления."""
+    deleted_at = now()
     with db() as conn:
         row = load_editable_book(conn, h.ctx, bid)
-        conn.execute("DELETE FROM books WHERE id=?", (row["id"],))
-        log_audit(conn, h.ctx, "book.deleted", "Удалена книга «%s» (%s)" % (row["title"], row["category"]), "book", row["id"])
-    remove_stored([row["stored_name"]] if row["stored_name"] else [])
-    return {"ok": True}
+        conn.execute(
+            "UPDATE books SET deleted_at=?, deleted_by=?, updated_at=?, version=version+1 WHERE id=?",
+            (deleted_at, h.ctx["user"]["id"], deleted_at, row["id"]))
+        log_audit(conn, h.ctx, "book.deleted",
+                  "Удалена книга «%s» (%s): перемещена в корзину на %d дней"
+                  % (row["title"], row["category"], TRASH_RETENTION_DAYS), "book", row["id"])
+    return {"ok": True, "trashed": True, "restore_until": deleted_at + TRASH_RETENTION_DAYS * 86400}
 
 
 @route("POST", r"/api/books/(\d+)/file", auth="staff")
@@ -1463,8 +1537,8 @@ def group_json(g, with_code):
     return out
 
 
-GROUP_SELECT = ("SELECT g.*, (SELECT COUNT(*) FROM lecture_groups lg WHERE lg.group_id=g.id) AS lectures "
-                "FROM groups g")
+GROUP_SELECT = ("SELECT g.*, (SELECT COUNT(*) FROM lecture_groups lg JOIN lectures l ON l.id=lg.lecture_id "
+                "WHERE lg.group_id=g.id AND l.deleted_at=0) AS lectures FROM groups g")
 
 
 @route("GET", r"/api/groups", auth="staff")
@@ -1513,11 +1587,13 @@ def delete_group(h, gid):
 
 def user_json(u):
     return {"id": u["id"], "full_name": u["full_name"], "role": u["role"], "key": fmt_key(u["access_key"]),
-            "active": bool(u["active"]), "lectures": u["lectures"], "books": u["books"]}
+            "active": bool(u["active"]), "lectures": u["lectures"], "books": u["books"], "trash": u["trash"]}
 
 
-USER_SELECT = ("SELECT u.*, (SELECT COUNT(*) FROM lectures l WHERE l.teacher_id=u.id) AS lectures, "
-               "(SELECT COUNT(*) FROM books b WHERE b.added_by=u.id) AS books FROM users u")
+USER_SELECT = ("SELECT u.*, (SELECT COUNT(*) FROM lectures l WHERE l.teacher_id=u.id AND l.deleted_at=0) AS lectures, "
+               "(SELECT COUNT(*) FROM books b WHERE b.added_by=u.id AND b.deleted_at=0) AS books, "
+               "((SELECT COUNT(*) FROM lectures l WHERE l.teacher_id=u.id AND l.deleted_at>0) + "
+               "(SELECT COUNT(*) FROM books b WHERE b.added_by=u.id AND b.deleted_at>0)) AS trash FROM users u")
 
 
 @route("GET", r"/api/admin/users", auth="admin")
@@ -1580,12 +1656,19 @@ def delete_user(h, uid):
         t = conn.execute("SELECT * FROM users WHERE id=? AND role='teacher'", (int(uid),)).fetchone()
         if not t:
             raise ApiError(404, "Преподаватель не найден")
-        lectures = conn.execute("SELECT COUNT(*) FROM lectures WHERE teacher_id=?", (int(uid),)).fetchone()[0]
-        books = conn.execute("SELECT COUNT(*) FROM books WHERE added_by=?", (int(uid),)).fetchone()[0]
-        if lectures or books:
-            raise ApiError(409, "У преподавателя есть материалы: лекций %d, книг %d. Удалить нельзя, пока они "
-                               "не удалены или не переданы. Можно отключить — вход закроется, материалы останутся."
-                           % (lectures, books), "has_content")
+        lectures = conn.execute(
+            "SELECT COUNT(*) FROM lectures WHERE teacher_id=? AND deleted_at=0", (int(uid),)).fetchone()[0]
+        books = conn.execute(
+            "SELECT COUNT(*) FROM books WHERE added_by=? AND deleted_at=0", (int(uid),)).fetchone()[0]
+        trash = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM lectures WHERE teacher_id=? AND deleted_at>0) + "
+            "(SELECT COUNT(*) FROM books WHERE added_by=? AND deleted_at>0)",
+            (int(uid), int(uid))).fetchone()[0]
+        if lectures or books or trash:
+            raise ApiError(409, "У преподавателя есть материалы: лекций %d, книг %d, в корзине %d. "
+                               "Удалить нельзя, пока они не удалены окончательно или не переданы. "
+                               "Можно отключить — вход закроется, материалы останутся."
+                           % (lectures, books, trash), "has_content")
         conn.execute("DELETE FROM sessions WHERE user_id=?", (int(uid),))
         conn.execute("DELETE FROM users WHERE id=?", (int(uid),))
         log_audit(conn, h.ctx, "teacher.deleted", "Удалён преподаватель %s" % t["full_name"], "user", int(uid))
@@ -1624,12 +1707,16 @@ AUDIT_ACTION_LABELS = {
     "teacher.deleted": "Удалён преподаватель",
     "lecture.created": "Создана лекция",
     "lecture.updated": "Изменена лекция",
-    "lecture.deleted": "Удалена лекция",
+    "lecture.deleted": "Лекция удалена в корзину",
+    "lecture.restored": "Лекция восстановлена из корзины",
+    "lecture.purged": "Лекция окончательно удалена",
     "lecture.file_added": "Добавлен файл лекции",
     "lecture.file_deleted": "Удалён файл лекции",
     "book.created": "Добавлена книга",
     "book.updated": "Изменена книга",
-    "book.deleted": "Удалена книга",
+    "book.deleted": "Книга удалена в корзину",
+    "book.restored": "Книга восстановлена из корзины",
+    "book.purged": "Книга окончательно удалена",
     "book.file_added": "Добавлен файл книги",
     "book.file_replaced": "Заменён файл книги",
     "book.file_deleted": "Удалён файл книги",
@@ -1719,21 +1806,26 @@ def admin_stats(h):
         teachers, teachers_active = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(active),0) FROM users WHERE role='teacher'").fetchone()
         lectures, views = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(views),0) FROM lectures").fetchone()
-        books = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+            "SELECT COUNT(*), COALESCE(SUM(views),0) FROM lectures WHERE deleted_at=0").fetchone()
+        books = conn.execute("SELECT COUNT(*) FROM books WHERE deleted_at=0").fetchone()[0]
         files, files_size = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(size),0) FROM files").fetchone()
+            "SELECT COUNT(*), COALESCE(SUM(f.size),0) FROM files f "
+            "JOIN lectures l ON l.id=f.lecture_id WHERE l.deleted_at=0").fetchone()
         book_files, book_files_size = conn.execute(
-            "SELECT COUNT(*), COALESCE(SUM(COALESCE(size,0)),0) FROM books WHERE stored_name IS NOT NULL").fetchone()
-        file_downloads = conn.execute("SELECT COALESCE(SUM(downloads),0) FROM files").fetchone()[0]
-        book_downloads = conn.execute("SELECT COALESCE(SUM(downloads),0) FROM books").fetchone()[0]
+            "SELECT COUNT(*), COALESCE(SUM(COALESCE(size,0)),0) FROM books "
+            "WHERE deleted_at=0 AND stored_name IS NOT NULL").fetchone()
+        file_downloads = conn.execute(
+            "SELECT COALESCE(SUM(f.downloads),0) FROM files f "
+            "JOIN lectures l ON l.id=f.lecture_id WHERE l.deleted_at=0").fetchone()[0]
+        book_downloads = conn.execute(
+            "SELECT COALESCE(SUM(downloads),0) FROM books WHERE deleted_at=0").fetchone()[0]
         audit_total = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
 
         # Добавленное тоже отдаём сразу за все периоды, чтобы переключатель не делал повторных запросов.
         # Старые поля new_7d ниже сохранены для прежних клиентов и равны периоду в 7 дней.
         added_queries = {
-            "lectures": "SELECT COUNT(*) FROM lectures WHERE created_at>=?",
-            "books": "SELECT COUNT(*) FROM books WHERE created_at>=?",
+            "lectures": "SELECT COUNT(*) FROM lectures WHERE deleted_at=0 AND created_at>=?",
+            "books": "SELECT COUNT(*) FROM books WHERE deleted_at=0 AND created_at>=?",
             "groups": "SELECT COUNT(*) FROM groups WHERE created_at>=?",
             "teachers": "SELECT COUNT(*) FROM users WHERE role='teacher' AND created_at>=?",
         }
@@ -1768,10 +1860,11 @@ def admin_stats(h):
         by_role_week = by_role_periods["7"]
 
         top_lectures = [dict(r) for r in conn.execute(
-            "SELECT id, title, subject, views FROM lectures ORDER BY views DESC, id DESC LIMIT 5")]
+            "SELECT id, title, subject, views FROM lectures WHERE deleted_at=0 "
+            "ORDER BY views DESC, id DESC LIMIT 5")]
         top_subjects = [dict(r) for r in conn.execute(
             "SELECT subject, COUNT(*) AS lectures, COALESCE(SUM(views),0) AS views "
-            "FROM lectures GROUP BY subject ORDER BY lectures DESC, subject LIMIT 5")]
+            "FROM lectures WHERE deleted_at=0 GROUP BY subject ORDER BY lectures DESC, subject LIMIT 5")]
         recent_logins = [dict(r) for r in conn.execute(
             "SELECT actor_name, actor_role, created_at FROM audit_log "
             "WHERE action IN ('admin.login','teacher.login','student.login') "
@@ -1796,6 +1889,185 @@ def admin_stats(h):
     }
 
 
+# ----- личная статистика и корзина --------------------------------------
+@route("GET", r"/api/my/stats", auth="staff")
+def my_stats(h):
+    """Статистика только своих материалов: чужие лекции и книги сюда не попадают."""
+    uid = h.ctx["user"]["id"]
+    with db() as conn:
+        lectures = [dict(r) for r in conn.execute(
+            "SELECT l.id, l.title, l.subject, l.views, l.pinned, l.created_at, "
+            "(SELECT COUNT(*) FROM files f WHERE f.lecture_id=l.id) AS files_count, "
+            "(SELECT COALESCE(SUM(downloads),0) FROM files f WHERE f.lecture_id=l.id) AS downloads, "
+            "(SELECT COUNT(*) FROM lecture_groups lg WHERE lg.lecture_id=l.id) AS groups_count "
+            "FROM lectures l WHERE l.teacher_id=? AND l.deleted_at=0 "
+            "ORDER BY l.views DESC, downloads DESC, l.id DESC", (uid,))]
+        books = [dict(r) for r in conn.execute(
+            "SELECT id, title, category, downloads, pinned, created_at, "
+            "CASE WHEN stored_name IS NOT NULL THEN 1 ELSE 0 END AS has_file, "
+            "CASE WHEN link IS NOT NULL THEN 1 ELSE 0 END AS has_link "
+            "FROM books WHERE added_by=? AND deleted_at=0 "
+            "ORDER BY downloads DESC, id DESC", (uid,))]
+        trash = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM lectures WHERE teacher_id=? AND deleted_at>0) + "
+            "(SELECT COUNT(*) FROM books WHERE added_by=? AND deleted_at>0)", (uid, uid)).fetchone()[0]
+    for item in lectures + books:
+        item["pinned"] = bool(item["pinned"])
+    for item in books:
+        item["has_file"] = bool(item["has_file"])
+        item["has_link"] = bool(item["has_link"])
+    return {
+        "lectures": {
+            "total": len(lectures),
+            "views": sum(x["views"] for x in lectures),
+            "downloads": sum(x["downloads"] for x in lectures),
+            "items": lectures,
+        },
+        "books": {
+            "total": len(books),
+            "downloads": sum(x["downloads"] for x in books),
+            "items": books,
+        },
+        "trash": {"total": trash, "retention_days": TRASH_RETENTION_DAYS},
+    }
+
+
+def trash_restore_until(deleted_at):
+    return deleted_at + TRASH_RETENTION_DAYS * 86400
+
+
+def trash_days_left(deleted_at):
+    return max(0, math.ceil((trash_restore_until(deleted_at) - now()) / 86400))
+
+
+def load_trashed_lecture(conn, ctx, lid):
+    """Лекция в корзине, доступная владельцу или администратору; чужая — 404."""
+    row = conn.execute(
+        "SELECT l.*, u.full_name AS owner_name, d.full_name AS deleted_by_name FROM lectures l "
+        "JOIN users u ON u.id=l.teacher_id LEFT JOIN users d ON d.id=l.deleted_by WHERE l.id=?",
+        (int(lid),)).fetchone()
+    if not row or not row["deleted_at"] or not (
+            ctx["role"] == "admin" or row["teacher_id"] == ctx["user"]["id"]):
+        raise ApiError(404, "Лекция в корзине не найдена")
+    return row
+
+
+def load_trashed_book(conn, ctx, bid):
+    """Книга в корзине, доступная владельцу или администратору; чужая — 404."""
+    row = conn.execute(
+        "SELECT b.*, u.full_name AS owner_name, d.full_name AS deleted_by_name FROM books b "
+        "JOIN users u ON u.id=b.added_by LEFT JOIN users d ON d.id=b.deleted_by WHERE b.id=?",
+        (int(bid),)).fetchone()
+    if not row or not row["deleted_at"] or not (
+            ctx["role"] == "admin" or row["added_by"] == ctx["user"]["id"]):
+        raise ApiError(404, "Книга в корзине не найдена")
+    return row
+
+
+@route("GET", r"/api/trash", auth="staff")
+def list_trash(h):
+    """Корзина: преподаватель видит только свои материалы, администратор — все."""
+    purge_expired_trash_now()
+    ctx = h.ctx
+    lecture_where, lecture_params = "l.deleted_at>0", []
+    book_where_trash, book_params = "b.deleted_at>0", []
+    if ctx["role"] != "admin":
+        lecture_where += " AND l.teacher_id=?"
+        lecture_params.append(ctx["user"]["id"])
+        book_where_trash += " AND b.added_by=?"
+        book_params.append(ctx["user"]["id"])
+    with db() as conn:
+        lectures = conn.execute(
+            "SELECT l.id, l.title, l.subject, l.deleted_at, u.full_name AS owner_name, "
+            "d.full_name AS deleted_by_name, "
+            "(SELECT COUNT(*) FROM files f WHERE f.lecture_id=l.id) AS files_count, "
+            "(SELECT COALESCE(SUM(size),0) FROM files f WHERE f.lecture_id=l.id) AS files_size "
+            "FROM lectures l JOIN users u ON u.id=l.teacher_id "
+            "LEFT JOIN users d ON d.id=l.deleted_by WHERE " + lecture_where +
+            " ORDER BY l.deleted_at DESC, l.id DESC", lecture_params).fetchall()
+        books = conn.execute(
+            "SELECT b.id, b.title, b.category, b.deleted_at, b.orig_name, b.size, "
+            "u.full_name AS owner_name, d.full_name AS deleted_by_name "
+            "FROM books b JOIN users u ON u.id=b.added_by "
+            "LEFT JOIN users d ON d.id=b.deleted_by WHERE " + book_where_trash +
+            " ORDER BY b.deleted_at DESC, b.id DESC", book_params).fetchall()
+    items = []
+    for r in lectures:
+        items.append({
+            "type": "lecture", "id": r["id"], "title": r["title"], "subtitle": r["subject"],
+            "owner_name": r["owner_name"], "deleted_by_name": r["deleted_by_name"],
+            "deleted_at": r["deleted_at"], "restore_until": trash_restore_until(r["deleted_at"]),
+            "days_left": trash_days_left(r["deleted_at"]),
+            "files_count": r["files_count"], "files_size": r["files_size"],
+        })
+    for r in books:
+        items.append({
+            "type": "book", "id": r["id"], "title": r["title"], "subtitle": r["category"],
+            "owner_name": r["owner_name"], "deleted_by_name": r["deleted_by_name"],
+            "deleted_at": r["deleted_at"], "restore_until": trash_restore_until(r["deleted_at"]),
+            "days_left": trash_days_left(r["deleted_at"]),
+            "file_name": r["orig_name"], "file_size": r["size"],
+        })
+    items.sort(key=lambda x: (x["deleted_at"], x["id"]), reverse=True)
+    return {"items": items, "retention_days": TRASH_RETENTION_DAYS}
+
+
+@route("POST", r"/api/trash/lectures/(\d+)/restore", auth="staff")
+def restore_lecture(h, lid):
+    purge_expired_trash_now()
+    with db() as conn:
+        row = load_trashed_lecture(conn, h.ctx, lid)
+        conn.execute(
+            "UPDATE lectures SET deleted_at=0, deleted_by=0, updated_at=?, version=version+1 WHERE id=?",
+            (now(), row["id"]))
+        log_audit(conn, h.ctx, "lecture.restored",
+                  "Лекция «%s» (%s) восстановлена из корзины" % (row["title"], row["subject"]),
+                  "lecture", row["id"])
+    return {"ok": True, "id": row["id"]}
+
+
+@route("POST", r"/api/trash/books/(\d+)/restore", auth="staff")
+def restore_book(h, bid):
+    purge_expired_trash_now()
+    with db() as conn:
+        row = load_trashed_book(conn, h.ctx, bid)
+        conn.execute(
+            "UPDATE books SET deleted_at=0, deleted_by=0, updated_at=?, version=version+1 WHERE id=?",
+            (now(), row["id"]))
+        log_audit(conn, h.ctx, "book.restored",
+                  "Книга «%s» (%s) восстановлена из корзины" % (row["title"], row["category"]),
+                  "book", row["id"])
+    return {"ok": True, "id": row["id"]}
+
+
+@route("DELETE", r"/api/trash/lectures/(\d+)", auth="staff")
+def purge_lecture(h, lid):
+    purge_expired_trash_now()
+    with db() as conn:
+        row = load_trashed_lecture(conn, h.ctx, lid)
+        names = [r["stored_name"] for r in conn.execute(
+            "SELECT stored_name FROM files WHERE lecture_id=?", (row["id"],))]
+        conn.execute("DELETE FROM lectures WHERE id=?", (row["id"],))
+        log_audit(conn, h.ctx, "lecture.purged",
+                  "Лекция «%s» (%s) окончательно удалена из корзины" % (row["title"], row["subject"]),
+                  "lecture", row["id"])
+    remove_stored(names)
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/trash/books/(\d+)", auth="staff")
+def purge_book(h, bid):
+    purge_expired_trash_now()
+    with db() as conn:
+        row = load_trashed_book(conn, h.ctx, bid)
+        conn.execute("DELETE FROM books WHERE id=?", (row["id"],))
+        log_audit(conn, h.ctx, "book.purged",
+                  "Книга «%s» (%s) окончательно удалена из корзины" % (row["title"], row["category"]),
+                  "book", row["id"])
+    remove_stored([row["stored_name"]] if row["stored_name"] else [])
+    return {"ok": True}
+
+
 # ----- интеграция с расписанием ----------------------------------------
 @route("GET", r"/api/integration/lectures", auth="apikey")
 def integration_lectures(h):
@@ -1811,7 +2083,7 @@ def integration_lectures(h):
         where, params = "g.name = ?", [gname]
     sql = ("SELECT l.id, l.title, l.subject, l.created_at, l.pinned, u.full_name AS teacher FROM lectures l "
            "JOIN users u ON u.id=l.teacher_id JOIN lecture_groups lg ON lg.lecture_id=l.id "
-           "JOIN groups g ON g.id=lg.group_id WHERE " + where)
+           "JOIN groups g ON g.id=lg.group_id WHERE l.deleted_at=0 AND (" + where + ")")
     if subject:
         sql += " AND pylower(l.subject) = ?"
         params.append(subject.casefold())
@@ -2387,7 +2659,7 @@ def import_data(path):
                         video = parse_video_url(raw['video_url'])
                     except ValueError as e:
                         raise ApiError(400, str(e))
-                dup = conn.execute('SELECT 1 FROM lectures WHERE teacher_id=? AND pylower(title)=?', (teachers[teacher_name], title.casefold())).fetchone()
+                dup = conn.execute('SELECT 1 FROM lectures WHERE deleted_at=0 AND teacher_id=? AND pylower(title)=?', (teachers[teacher_name], title.casefold())).fetchone()
                 if dup:
                     stats['lectures_skipped'] += 1
                     continue
@@ -2461,7 +2733,7 @@ def import_books(path):
                 year, link = read_year(raw), read_link(raw)
                 if not link:
                     raise ApiError(400, 'Нужна ссылка на книгу (файлы загружаются через портал)')
-                dup = conn.execute('SELECT 1 FROM books WHERE pylower(title)=? AND pylower(authors)=?',
+                dup = conn.execute('SELECT 1 FROM books WHERE deleted_at=0 AND pylower(title)=? AND pylower(authors)=?',
                                    (title.casefold(), authors.casefold())).fetchone()
                 if dup:
                     stats['skipped'] += 1
@@ -2532,7 +2804,7 @@ def attach_book_files(catalog_path):
                 description = clean_str(raw.get('description', ''), 'Описание', 0, 3000, multiline=True)
                 source = clean_str(raw.get('source', ''), 'Источник', 0, 300)
                 link = read_link(raw)
-                row = conn.execute('SELECT * FROM books WHERE pylower(title)=? AND pylower(authors)=?',
+                row = conn.execute('SELECT * FROM books WHERE deleted_at=0 AND pylower(title)=? AND pylower(authors)=?',
                                    (title.casefold(), authors.casefold())).fetchone()
                 if not row:
                     raise ApiError(400, 'книги нет в базе — сначала выполните --import-books')
