@@ -470,6 +470,61 @@ def run(srv):
               page.locator(".reading-settings button", has_text="Светлая").get_attribute("aria-pressed") == "true" and
               page.locator(".reading-settings button", has_text="Очень крупный").get_attribute("aria-pressed") == "true",
               "настройки чтения сохраняются после перезагрузки")
+        check(page.locator(".reading-settings .h2").evaluate("e => getComputedStyle(e).fontSize") == "22.5px" and
+              page.locator(".reading-settings .settings-seg button", has_text="Очень крупный").evaluate(
+                  "e => getComputedStyle(e).fontSize") == "16.25px",
+              "крупный текст увеличивает заголовки и подписи настроек, а не только пример")
+        page.get_by_role("link", name="Лекции").click()
+        page.wait_for_selector(".hero-title")
+        hero = page.evaluate("""() => {
+            const hero = document.querySelector('.hero'); const title = document.querySelector('.hero-title');
+            const sub = document.querySelector('.hero-sub');
+            return {bg: getComputedStyle(hero).backgroundImage, color: getComputedStyle(title).color,
+                    sub: getComputedStyle(sub).color};
+        }""")
+        check(hero["color"] == "rgb(23, 32, 58)" and "rgb(255, 255, 255)" in hero["bg"] and
+              hero["sub"] == "rgb(92, 105, 134)",
+              "светлая тема: заголовок и подзаголовок героя читаются на светлом фоне")
+        check(page.locator(".hero-title").evaluate("e => getComputedStyle(e).fontSize") == "40px" and
+              page.locator(".lecture h3").first.evaluate("e => getComputedStyle(e).fontSize") == "22.5px" and
+              page.locator(".lecture .meta").first.evaluate("e => getComputedStyle(e).fontSize") == "17.5px" and
+              page.evaluate("document.documentElement.scrollWidth") <= 390,
+              "крупный текст увеличивает заголовок, название лекции и дату без горизонтальной прокрутки")
+        page.locator(".favorite-btn").first.click()
+        page.wait_for_selector("#toast.show")
+        page.wait_for_timeout(300)  # ждём завершения плавного появления уведомления
+        toast_colors = page.evaluate("""() => {
+            const s = getComputedStyle(document.getElementById('toast'));
+            return [s.backgroundColor, s.color];
+        }""")
+        check(toast_colors == ["rgb(255, 255, 255)", "rgb(23, 32, 58)"],
+              "светлая тема: всплывающее уведомление не сливается с фоном")
+        ctx.close()
+
+        print("== настройки чтения: системная тема и узкий экран")
+        ctx = browser.new_context(viewport={"width": 360, "height": 740}, user_agent=IPHONE, is_mobile=True,
+                                  has_touch=True, color_scheme="light")
+        ctx.add_init_script("localStorage.setItem('portal-theme','system');"
+                            "localStorage.setItem('portal-text-size','xlarge');")
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        check(page.evaluate("document.documentElement.dataset.theme") == "light",
+              "тема «Как в системе» следует светлой теме устройства")
+        login_seg = page.evaluate("""() => {
+            const seg = document.querySelector('.login-card .seg');
+            const buttons = [...seg.querySelectorAll('button')];
+            return {fits: seg.scrollWidth <= seg.clientWidth &&
+                    buttons.every(b => b.scrollWidth <= b.clientWidth + 1),
+                    pageFits: document.documentElement.scrollWidth <= 360};
+        }""")
+        check(login_seg["fits"] and login_seg["pageFits"],
+              "на экране 360 px при крупном тексте вкладки входа не выходят за карточку")
+        page.emulate_media(color_scheme="dark")
+        page.wait_for_timeout(100)
+        check(page.evaluate("document.documentElement.dataset.theme") == "dark",
+              "тема «Как в системе» переключается на тёмную вслед за устройством")
         ctx.close()
 
         print("== библиотека: преподаватель добавляет книгу через форму")
