@@ -10,7 +10,7 @@ let navToken = 0;
 let loginMode = 'student';   // вкладка входа, на которой человек был в прошлый раз
 let formDirty = false;       // в открытой форме есть несохранённые изменения
 let currentHash = location.hash || '#/';
-const filters = { q: '', subject: '', bq: '', bcat: '' };
+const filters = { q: '', subject: '', lectureView: 'all', bq: '', bcat: '', bookView: 'all' };
 const LECTURE_SORT_KEY = 'lecture-sort';
 const BOOK_SORT_KEY = 'book-sort';
 const LECTURE_VISIT_KEY = 'lecture-last-visit';
@@ -23,6 +23,84 @@ let lectureSort = storageGet(LECTURE_SORT_KEY) || 'date';
 if (!validLectureSorts.includes(lectureSort)) lectureSort = 'date';
 let bookSort = storageGet(BOOK_SORT_KEY) || 'title';
 if (!validBookSorts.includes(bookSort)) bookSort = 'title';
+
+// Настройки чтения хранятся только на этом устройстве: тема и размер текста.
+const THEME_KEY = 'portal-theme';
+const TEXT_SIZE_KEY = 'portal-text-size';
+let readingTheme = storageGet(THEME_KEY) || 'dark';
+if (!['dark', 'light', 'system'].includes(readingTheme)) readingTheme = 'dark';
+let readingTextSize = storageGet(TEXT_SIZE_KEY) || 'normal';
+if (!['normal', 'large', 'xlarge'].includes(readingTextSize)) readingTextSize = 'normal';
+function applyReadingSettings() {
+  const systemDark = !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const effective = readingTheme === 'system' ? (systemDark ? 'dark' : 'light') : readingTheme;
+  document.documentElement.dataset.theme = effective;
+  document.documentElement.dataset.themeChoice = readingTheme;
+  document.documentElement.dataset.textSize = readingTextSize;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', effective === 'light' ? '#eef2f9' : '#0b1021');
+}
+applyReadingSettings();
+if (window.matchMedia) {
+  const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+  const onColorSchemeChange = () => { if (readingTheme === 'system') applyReadingSettings(); };
+  if (colorScheme.addEventListener) colorScheme.addEventListener('change', onColorSchemeChange);
+  else if (colorScheme.addListener) colorScheme.addListener(onColorSchemeChange);
+}
+
+// Избранное и «недавно смотрели» тоже живут только на устройстве. Отдельный список у каждой
+// группы и каждого преподавателя: на общем компьютере чужие материалы не смешиваются.
+const FAVORITES_KEY = 'portal-favorites-v1';
+const RECENT_KEY = 'portal-recent-v1';
+function localLibraryScope() {
+  if (!me) return 'guest';
+  return me.role === 'student' ? 'student:' + me.group.id : me.role + ':' + me.user.id;
+}
+function readLocalLibrary(key) {
+  try {
+    const raw = JSON.parse(storageGet(key + ':' + localLibraryScope()) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(x => x && (x.type === 'lecture' || x.type === 'book') &&
+        Number.isInteger(Number(x.id)) && Number(x.id) > 0)
+      .map(x => ({ type: x.type, id: Number(x.id), title: String(x.title || ''),
+        subtitle: String(x.subtitle || ''), at: Number(x.at) || 0 }));
+  } catch (e) { return []; }
+}
+function writeLocalLibrary(key, items) {
+  storageSet(key + ':' + localLibraryScope(), JSON.stringify(items.slice(0, 200)));
+}
+function favoriteItems() { return readLocalLibrary(FAVORITES_KEY); }
+function recentItems() { return readLocalLibrary(RECENT_KEY); }
+function localItemMap(items, type) {
+  return new Map(items.filter(x => x.type === type).map(x => [x.id, x]));
+}
+function isFavorite(type, id) {
+  return favoriteItems().some(x => x.type === type && x.id === Number(id));
+}
+function makeLocalItem(type, item, subtitle) {
+  return { type, id: Number(item.id), title: String(item.title || ''),
+    subtitle: String(subtitle || ''), at: Date.now() };
+}
+function toggleFavorite(type, item, subtitle) {
+  const items = favoriteItems();
+  const index = items.findIndex(x => x.type === type && x.id === Number(item.id));
+  if (index >= 0) {
+    items.splice(index, 1);
+    writeLocalLibrary(FAVORITES_KEY, items);
+    return false;
+  }
+  items.unshift(makeLocalItem(type, item, subtitle));
+  writeLocalLibrary(FAVORITES_KEY, items);
+  return true;
+}
+function rememberRecent(type, item, subtitle) {
+  const items = recentItems().filter(x => !(x.type === type && x.id === Number(item.id)));
+  items.unshift(makeLocalItem(type, item, subtitle));
+  writeLocalLibrary(RECENT_KEY, items.slice(0, 20));
+}
+function clearFavorites() { writeLocalLibrary(FAVORITES_KEY, []); }
+function clearRecent() { writeLocalLibrary(RECENT_KEY, []); }
 const [storedVisitTs, storedVisitId] = String(storageGet(LECTURE_VISIT_KEY) || '').split(':').map(Number);
 // null — первый визит: тогда все лекции не помечаем новыми, а только запоминаем границу для следующего раза
 let lectureVisitCutoff = Number.isFinite(storedVisitTs) && storedVisitTs > 0 ? storedVisitTs : null;
@@ -54,7 +132,10 @@ function rememberSeenLectures(list) {
   }
 }
 
-function resetFilters() { filters.q = ''; filters.subject = ''; filters.bq = ''; filters.bcat = ''; }
+function resetFilters() {
+  filters.q = ''; filters.subject = ''; filters.lectureView = 'all';
+  filters.bq = ''; filters.bcat = ''; filters.bookView = 'all';
+}
 // «Ёлка» должна находиться по запросу «елка»: в русских названиях ё пишут через е и наоборот
 function normSearch(s) { return String(s).toLowerCase().replace(/ё/g, 'е'); }
 
@@ -97,6 +178,11 @@ const ICONS = {
   chart: '<path d="M3 21h18"/><path d="M6 21V11M11 21V5M16 21v-8M21 21V8"/>',
   sort: '<path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/>',
   pin: '<path d="M12 17v5"/><path d="M9 3h6l1 7 3 3H5l3-3z"/>',
+  star: '<path d="M12 3l2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8L6.6 19.6l1-6L3.3 9.4l6-.9z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 1 0 10.5 10.5z"/>',
+  restore: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
 };
 
 function icon(name) {
@@ -118,6 +204,58 @@ function pinToggle(input, title, hint) {
       h('span', { class: 'pin-toggle-title' }, title),
       h('span', { class: 'pin-toggle-hint' }, hint)),
     h('span', { class: 'pin-toggle-switch', 'aria-hidden': 'true' }));
+}
+
+function favoriteButton(type, item, subtitle, onChange, withText) {
+  const label = withText ? h('span') : null;
+  const btn = h('button', {
+    type: 'button', class: 'favorite-btn' + (withText ? ' with-text' : ''), 'aria-pressed': 'false',
+  }, icon('star'), label);
+  function paint() {
+    const active = isFavorite(type, item.id);
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    const text = (active ? 'Убрать из избранного: ' : 'Добавить в избранное: ') + item.title;
+    btn.setAttribute('aria-label', text);
+    btn.title = text;
+    if (label) label.textContent = active ? 'В избранном' : 'В избранное';
+  }
+  btn.addEventListener('click', ev => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const active = toggleFavorite(type, item, subtitle);
+    paint();
+    toast(active ? 'Добавлено в избранное' : 'Удалено из избранного');
+    if (onChange) onChange(active);
+  });
+  paint();
+  return btn;
+}
+
+function quickViewSwitch(label, current, counts, onChange) {
+  const buttons = new Map();
+  const options = [['all', 'list', 'Все'], ['favorites', 'star', 'Избранное'], ['recent', 'clock', 'Недавние']];
+  const node = h('div', { class: 'seg quick-seg', role: 'group', 'aria-label': label },
+    options.map(([value, ic, text]) => {
+      const btn = h('button', {
+        type: 'button', 'aria-pressed': String(current === value), onclick: () => onChange(value),
+      }, icon(ic), text, h('span', { class: 'quick-count' }, ''));
+      buttons.set(value, btn);
+      return btn;
+    }));
+  function update(nextCurrent, nextCounts) {
+    buttons.forEach((btn, value) => {
+      const active = value === nextCurrent;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      const count = btn.querySelector('.quick-count');
+      const n = Number(nextCounts[value]) || 0;
+      count.textContent = String(n);
+      count.hidden = !n;
+    });
+  }
+  update(current, counts);
+  return { node, update };
 }
 
 const PROPS = new Set(['value', 'checked', 'selected']);
@@ -658,6 +796,9 @@ const ROUTES = [
   [/^\/book\/import$/, viewBookImport, 'library'],
   [/^\/book\/edit\/(\d+)$/, viewBookForm, 'library'],
   [/^\/book\/(\d+)$/, viewBook, 'library'],
+  [/^\/saved$/, viewSaved, 'profile'],
+  [/^\/my-stats$/, viewMyStats, 'profile'],
+  [/^\/trash$/, viewTrash, 'profile'],
   [/^\/admin$/, viewAdmin, 'admin'],
   [/^\/profile$/, viewProfile, 'profile'],
 ];
@@ -701,7 +842,8 @@ async function render() {
   if (!me) return showLogin();
   if (me.must_change) return showForcedPassword();
   let r = parseRoute();
-  if ((r.tab === 'new' && !isStaff()) || (r.tab === 'admin' && me.role !== 'admin')) {
+  if ((r.tab === 'new' && !isStaff()) || (r.tab === 'admin' && me.role !== 'admin') ||
+      (['/my-stats', '/trash'].includes(r.path) && !isStaff())) {
     location.hash = '#/';
     return;
   }
@@ -725,23 +867,25 @@ async function render() {
 }
 
 // ------------------------------------------------------------------ список лекций
-function lectureCard(l, isNew) {
+function lectureCard(l, isNew, onFavoriteChange) {
   const videoCount = (l.video ? 1 : 0) + l.files.filter(f => f.kind === 'video').length;
   const other = l.files.filter(f => f.kind !== 'video').length;
-  return h('a', { class: 'card lecture' + (isNew ? ' is-new' : '') + (l.pinned ? ' is-pinned' : ''), href: '#/lecture/' + l.id },
-    h('div', { class: 'row between' },
-      h('span', { class: 'tag' }, l.subject),
-      h('span', { class: 'row' },
-        l.pinned ? pinnedPill() : null,
-        isNew ? h('span', { class: 'pill new-pill' }, 'Новая') : null)),
-    h('h3', null, l.title),
-    h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
-    h('div', { class: 'badges' },
-      videoCount ? h('span', { class: 'badge' }, icon('play'), 'Видео') : null,
-      other ? h('span', { class: 'badge' }, icon('file'), other + ' ' + plural(other, 'файл', 'файла', 'файлов')) : null,
-      isStaff() && l.groups ? l.groups.map(g => h('span', { class: 'badge' }, icon('users'), g.name)) : null,
-      isStaff() ? h('span', { class: 'badge' }, icon('eye'), String(l.views)) : null,
-      isStaff() && !l.groups.length ? h('span', { class: 'badge off' }, 'нет групп') : null));
+  return h('div', { class: 'material-card' },
+    h('a', { class: 'card lecture' + (isNew ? ' is-new' : '') + (l.pinned ? ' is-pinned' : ''), href: '#/lecture/' + l.id },
+      h('div', { class: 'row between' },
+        h('span', { class: 'tag' }, l.subject),
+        h('span', { class: 'row' },
+          l.pinned ? pinnedPill() : null,
+          isNew ? h('span', { class: 'pill new-pill' }, 'Новая') : null)),
+      h('h3', null, l.title),
+      h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
+      h('div', { class: 'badges' },
+        videoCount ? h('span', { class: 'badge' }, icon('play'), 'Видео') : null,
+        other ? h('span', { class: 'badge' }, icon('file'), other + ' ' + plural(other, 'файл', 'файла', 'файлов')) : null,
+        isStaff() && l.groups ? l.groups.map(g => h('span', { class: 'badge' }, icon('users'), g.name)) : null,
+        isStaff() ? h('span', { class: 'badge' }, icon('eye'), String(l.views)) : null,
+        isStaff() && !l.groups.length ? h('span', { class: 'badge off' }, 'нет групп') : null)),
+    favoriteButton('lecture', l, l.subject, onFavoriteChange));
 }
 
 async function viewLectures() {
@@ -773,18 +917,38 @@ async function viewLectures() {
       ? 'Группа ' + me.group.name + ' · материалы обновляются сами'
       : 'Материалы, которые видят студенты'),
     heroStat);
+  const quickSwitch = quickViewSwitch('Показывать лекции', filters.lectureView,
+    { all: lectures.length, favorites: 0, recent: 0 },
+    value => { filters.lectureView = value; paint(); });
 
   function paint() {
     const q = normSearch(filters.q.trim());
+    const favorites = localItemMap(favoriteItems(), 'lecture');
+    const recent = localItemMap(recentItems(), 'lecture');
+    const counts = {
+      all: lectures.length,
+      favorites: lectures.filter(l => favorites.has(l.id)).length,
+      recent: lectures.filter(l => recent.has(l.id)).length,
+    };
+    quickSwitch.update(filters.lectureView, counts);
     const shown = lectures.filter(l =>
+      (filters.lectureView === 'all' ||
+        (filters.lectureView === 'favorites' ? favorites.has(l.id) : recent.has(l.id))) &&
       (!filters.subject || l.subject === filters.subject) &&
       (!q || normSearch(l.title + ' ' + l.subject + ' ' + l.teacher.name).includes(q)));
-    // Закреплённые лекции всегда сверху, выбранная сортировка работает внутри каждой группы.
-    shown.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (lectureSort === 'title'
-      ? a.title.localeCompare(b.title, 'ru')
-      : lectureSort === 'subject'
-        ? a.subject.localeCompare(b.subject, 'ru') || b.created_at - a.created_at
-        : b.created_at - a.created_at));
+    const localMap = filters.lectureView === 'favorites' ? favorites
+      : filters.lectureView === 'recent' ? recent : null;
+    if (localMap) {
+      // В избранном и недавних важнее, что человек сам отметил или открывал последним.
+      shown.sort((a, b) => ((localMap.get(b.id) || {}).at || 0) - ((localMap.get(a.id) || {}).at || 0));
+    } else {
+      // Закреплённые лекции всегда сверху, выбранная сортировка работает внутри каждой группы.
+      shown.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (lectureSort === 'title'
+        ? a.title.localeCompare(b.title, 'ru')
+        : lectureSort === 'subject'
+          ? a.subject.localeCompare(b.subject, 'ru') || b.created_at - a.created_at
+          : b.created_at - a.created_at));
+    }
     const newCount = shown.filter(l => newLectureIds.has(l.id)).length;
     heroStat.textContent = shown.length
       ? shown.length + ' ' + plural(shown.length, 'лекция', 'лекции', 'лекций') + (newCount ? ' · новых: ' + newCount : '')
@@ -793,18 +957,41 @@ async function viewLectures() {
       h('button', { class: 'chip' + (!filters.subject ? ' active' : ''), onclick: () => { filters.subject = ''; paint(); } }, 'Все'),
       subjects.map(s => h('button', { class: 'chip' + (filters.subject === s ? ' active' : ''), onclick: () => { filters.subject = s; paint(); } }, s)));
     if (!shown.length) {
+      const localEmpty = filters.lectureView !== 'all' && !filters.q && !filters.subject;
       list.replaceChildren(h('div', { class: 'empty' },
-        h('div', { class: 'ico' }, icon('list')),
-        h('div', { class: 'big' }, lectures.length ? 'Ничего не найдено' : (isStaff() ? 'Лекций пока нет' : 'Пока нет лекций для вашей группы')),
-        lectures.length ? h('div', { class: 'stack' },
-          'Попробуйте изменить запрос или выбрать «Все».',
-          (filters.q || filters.subject) ? h('button', { class: 'btn', onclick: () => {
-            filters.q = ''; filters.subject = ''; search.value = ''; paint();
-          } }, icon('refresh'), 'Сбросить поиск и фильтр') : null)
-          : (isStaff() ? h('a', { class: 'btn btn-primary', href: '#/new' }, icon('plus'), 'Добавить лекцию') : 'Загляните позже — преподаватели добавят материалы.')));
+        h('div', { class: 'ico' }, icon(filters.lectureView === 'favorites' ? 'star'
+          : filters.lectureView === 'recent' ? 'clock' : 'list')),
+        h('div', { class: 'big' }, localEmpty
+          ? (filters.lectureView === 'favorites' ? 'В избранном пока пусто' : 'Недавно смотрели — пока пусто')
+          : lectures.length ? 'Ничего не найдено'
+            : (isStaff() ? 'Лекций пока нет' : 'Пока нет лекций для вашей группы')),
+        localEmpty ? h('div', { class: 'stack' },
+          filters.lectureView === 'favorites'
+            ? 'Нажмите звёздочку на карточке лекции, и она появится здесь.'
+            : 'Откройте лекцию, и она появится здесь для быстрого возврата.',
+          h('button', { class: 'btn', onclick: () => { filters.lectureView = 'all'; paint(); } },
+            icon('list'), 'Показать все лекции'))
+          : lectures.length ? h('div', { class: 'stack' },
+            'Попробуйте изменить запрос или выбрать «Все».',
+            (filters.q || filters.subject || filters.lectureView !== 'all')
+              ? h('button', { class: 'btn', onclick: () => {
+                filters.q = ''; filters.subject = ''; filters.lectureView = 'all'; search.value = ''; paint();
+              } }, icon('refresh'), 'Сбросить поиск и фильтр') : null)
+            : (isStaff() ? h('a', { class: 'btn btn-primary', href: '#/new' }, icon('plus'), 'Добавить лекцию')
+              : 'Загляните позже — преподаватели добавят материалы.')));
       return;
     }
-    fill(list, shown.map(l => lectureCard(l, newLectureIds.has(l.id))));
+    const onFavoriteChange = () => {
+      if (filters.lectureView === 'favorites') { paint(); return; }
+      const fav = localItemMap(favoriteItems(), 'lecture');
+      const rec = localItemMap(recentItems(), 'lecture');
+      quickSwitch.update(filters.lectureView, {
+        all: lectures.length,
+        favorites: lectures.filter(l => fav.has(l.id)).length,
+        recent: lectures.filter(l => rec.has(l.id)).length,
+      });
+    };
+    fill(list, shown.map(l => lectureCard(l, newLectureIds.has(l.id), onFavoriteChange)));
   }
 
   const search = h('input', {
@@ -839,7 +1026,7 @@ async function viewLectures() {
   const noticeSlot = h('div', { class: 'notice-slot' });
   fill(noticeSlot, updateNotice());
   reload.refreshNotice = () => fill(noticeSlot, updateNotice());
-  return Object.assign([hero, noticeSlot, searchRow, chipBar.root, list], { reload });
+  return Object.assign([hero, noticeSlot, searchRow, quickSwitch.node, chipBar.root, list], { reload });
 }
 
 // ------------------------------------------------------------------ лекция
@@ -858,13 +1045,15 @@ function fileRow(f, onDelete) {
 
 async function viewLecture([id]) {
   const { lecture: l } = await api('GET', '/api/lectures/' + id);
+  rememberRecent('lecture', l, l.subject);
   const videos = l.files.filter(f => f.kind === 'video');
   const nodes = [];
   nodes.push(h('div', { class: 'stack lecture-detail' },
     h('div', { class: 'row wrap' }, h('span', { class: 'tag' }, l.subject),
       l.pinned ? pinnedPill('Важно · закреплено сверху') : null),
     h('h1', { class: 'h1' }, l.title),
-    h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at))));
+    h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
+    favoriteButton('lecture', l, l.subject, null, true)));
 
   if (l.video) {
     nodes.push(h('div', { class: 'player' }, h('iframe', {
@@ -897,8 +1086,8 @@ async function viewLecture([id]) {
       l.can_edit ? h('div', { class: 'row' },
         h('a', { class: 'btn btn-block', href: '#/edit/' + l.id }, icon('edit'), 'Изменить'),
         h('button', { class: 'btn btn-danger', 'aria-label': 'Удалить лекцию', onclick: async () => {
-          if (!confirm('Удалить лекцию «' + l.title + '» вместе с файлами?')) return;
-          try { await api('DELETE', '/api/lectures/' + l.id); toast('Лекция удалена'); location.hash = '#/'; } catch (e) { handleErr(e); }
+          if (!confirm('Переместить лекцию «' + l.title + '» в корзину? Восстановить её можно будет в течение 30 дней.')) return;
+          try { await api('DELETE', '/api/lectures/' + l.id); toast('Лекция перемещена в корзину'); location.hash = '#/'; } catch (e) { handleErr(e); }
         } }, icon('trash')),
       ) : null));
   }
@@ -1072,20 +1261,22 @@ function bookMeta(b) {
   return parts.length ? parts.join(' · ') : '';
 }
 
-function bookCard(b) {
+function bookCard(b, onFavoriteChange) {
   const noSource = isStaff() && !b.file && !b.link;
-  return h('a', { class: 'card book-card' + (b.pinned ? ' is-pinned' : ''), href: '#/book/' + b.id },
-    cover(b),
-    h('div', { class: 'grow' },
-      h('div', null, h('span', { class: 'tag' }, b.category)),
-      h('h3', null, b.title),
-      b.authors ? h('div', { class: 'meta' }, b.authors) : null,
-      bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null,
-      h('div', { class: 'badges' },
-        b.pinned ? h('span', { class: 'badge pinned-badge' }, icon('pin'), 'Важно') : null,
-        b.file ? h('span', { class: 'badge' }, icon('file'), b.file.ext.toUpperCase() + ', ' + fmtSize(b.file.size)) : null,
-        b.link ? h('span', { class: 'badge' }, icon('external'), 'по ссылке') : null,
-        noSource ? h('span', { class: 'badge off' }, 'нет файла') : null)));
+  return h('div', { class: 'material-card' },
+    h('a', { class: 'card book-card' + (b.pinned ? ' is-pinned' : ''), href: '#/book/' + b.id },
+      cover(b),
+      h('div', { class: 'grow' },
+        h('div', null, h('span', { class: 'tag' }, b.category)),
+        h('h3', null, b.title),
+        b.authors ? h('div', { class: 'meta' }, b.authors) : null,
+        bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null,
+        h('div', { class: 'badges' },
+          b.pinned ? h('span', { class: 'badge pinned-badge' }, icon('pin'), 'Важно') : null,
+          b.file ? h('span', { class: 'badge' }, icon('file'), b.file.ext.toUpperCase() + ', ' + fmtSize(b.file.size)) : null,
+          b.link ? h('span', { class: 'badge' }, icon('external'), 'по ссылке') : null,
+          noSource ? h('span', { class: 'badge off' }, 'нет файла') : null))),
+    favoriteButton('book', b, b.category, onFavoriteChange));
 }
 
 async function viewLibrary() {
@@ -1105,38 +1296,79 @@ async function viewLibrary() {
     h('h1', { class: 'hero-title' }, 'Книги'),
     h('div', { class: 'hero-sub' }, 'Учебники и книги для всех групп'),
     heroStat);
+  const quickSwitch = quickViewSwitch('Показывать книги', filters.bookView,
+    { all: books.length, favorites: 0, recent: 0 },
+    value => { filters.bookView = value; paint(); });
 
   function paint() {
     const q = normSearch(filters.bq.trim());
-    const shown = books
-      .filter(b => (!filters.bcat || b.category === filters.bcat) &&
-        (!q || normSearch(b.title + ' ' + b.authors + ' ' + b.category + ' ' + b.publisher).includes(q)))
+    const favorites = localItemMap(favoriteItems(), 'book');
+    const recent = localItemMap(recentItems(), 'book');
+    quickSwitch.update(filters.bookView, {
+      all: books.length,
+      favorites: books.filter(b => favorites.has(b.id)).length,
+      recent: books.filter(b => recent.has(b.id)).length,
+    });
+    const shown = books.filter(b =>
+      (filters.bookView === 'all' ||
+        (filters.bookView === 'favorites' ? favorites.has(b.id) : recent.has(b.id))) &&
+      (!filters.bcat || b.category === filters.bcat) &&
+      (!q || normSearch(b.title + ' ' + b.authors + ' ' + b.category + ' ' + b.publisher).includes(q)));
+    const localMap = filters.bookView === 'favorites' ? favorites
+      : filters.bookView === 'recent' ? recent : null;
+    if (localMap) {
+      shown.sort((a, b) => ((localMap.get(b.id) || {}).at || 0) - ((localMap.get(a.id) || {}).at || 0));
+    } else {
       // Закреплённые книги всегда сверху, выбранная сортировка работает внутри каждой группы.
-      .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (bookSort === 'date'
+      shown.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (bookSort === 'date'
         ? b.created_at - a.created_at || a.title.localeCompare(b.title, 'ru')
         : bookSort === 'category'
           ? a.category.localeCompare(b.category, 'ru') || a.title.localeCompare(b.title, 'ru')
           : a.title.localeCompare(b.title, 'ru')));
+    }
     heroStat.textContent = shown.length
       ? shown.length + ' ' + plural(shown.length, 'книга', 'книги', 'книг')
       : 'Пока пусто';
     chipBar.fillChips(
       h('button', { class: 'chip' + (!filters.bcat ? ' active' : ''), onclick: () => { filters.bcat = ''; paint(); } }, 'Все'),
       categories.map(c => h('button', { class: 'chip' + (filters.bcat === c ? ' active' : ''), onclick: () => { filters.bcat = c; paint(); } }, c)));
-    fill(count, (filters.bq || filters.bcat) && books.length ? 'Найдено: ' + shown.length + ' из ' + books.length : '');
+    fill(count, (filters.bq || filters.bcat || filters.bookView !== 'all') && books.length
+      ? 'Найдено: ' + shown.length + ' из ' + books.length : '');
     if (!shown.length) {
+      const localEmpty = filters.bookView !== 'all' && !filters.bq && !filters.bcat;
       list.replaceChildren(h('div', { class: 'empty' },
-        h('div', { class: 'ico' }, icon('book')),
-        h('div', { class: 'big' }, books.length ? 'Ничего не найдено' : 'В библиотеке пока нет книг'),
-        books.length ? h('div', { class: 'stack' },
-          'Попробуйте изменить запрос или выбрать «Все».',
-          (filters.bq || filters.bcat) ? h('button', { class: 'btn', onclick: () => {
-            filters.bq = ''; filters.bcat = ''; search.value = ''; paint();
-          } }, icon('refresh'), 'Сбросить поиск и раздел') : null)
-          : (isStaff() ? 'Добавьте первый учебник кнопками выше.' : 'Загляните позже — преподаватели добавят учебники.')));
+        h('div', { class: 'ico' }, icon(filters.bookView === 'favorites' ? 'star'
+          : filters.bookView === 'recent' ? 'clock' : 'book')),
+        h('div', { class: 'big' }, localEmpty
+          ? (filters.bookView === 'favorites' ? 'В избранном пока пусто' : 'Недавно смотрели — пока пусто')
+          : books.length ? 'Ничего не найдено' : 'В библиотеке пока нет книг'),
+        localEmpty ? h('div', { class: 'stack' },
+          filters.bookView === 'favorites'
+            ? 'Нажмите звёздочку на карточке книги, и она появится здесь.'
+            : 'Откройте книгу, и она появится здесь для быстрого возврата.',
+          h('button', { class: 'btn', onclick: () => { filters.bookView = 'all'; paint(); } },
+            icon('book'), 'Показать все книги'))
+          : books.length ? h('div', { class: 'stack' },
+            'Попробуйте изменить запрос или выбрать «Все».',
+            (filters.bq || filters.bcat || filters.bookView !== 'all')
+              ? h('button', { class: 'btn', onclick: () => {
+                filters.bq = ''; filters.bcat = ''; filters.bookView = 'all'; search.value = ''; paint();
+              } }, icon('refresh'), 'Сбросить поиск и раздел') : null)
+            : (isStaff() ? 'Добавьте первый учебник кнопками выше.'
+              : 'Загляните позже — преподаватели добавят учебники.')));
       return;
     }
-    fill(list, shown.map(bookCard));
+    const onFavoriteChange = () => {
+      if (filters.bookView === 'favorites') { paint(); return; }
+      const fav = localItemMap(favoriteItems(), 'book');
+      const rec = localItemMap(recentItems(), 'book');
+      quickSwitch.update(filters.bookView, {
+        all: books.length,
+        favorites: books.filter(b => fav.has(b.id)).length,
+        recent: books.filter(b => rec.has(b.id)).length,
+      });
+    };
+    fill(list, shown.map(b => bookCard(b, onFavoriteChange)));
   }
 
   const search = h('input', {
@@ -1171,12 +1403,13 @@ async function viewLibrary() {
   const adders = isStaff() ? h('div', { class: 'row' },
     h('a', { class: 'btn btn-sm btn-primary', href: '#/book/new' }, icon('plus'), 'Добавить книгу'),
     h('a', { class: 'btn btn-sm', href: '#/book/import' }, icon('file'), 'Загрузить несколько')) : null;
-  return Object.assign([hero, adders, searchRow, chipBar.root, count, list,
+  return Object.assign([hero, adders, searchRow, quickSwitch.node, chipBar.root, count, list,
     h('p', { class: 'hint' }, 'Книги размещены для обучения в техникуме. Не распространяйте файлы за его пределами.')], { reload });
 }
 
 async function viewBook([id]) {
   const { book: b } = await api('GET', '/api/books/' + id);
+  rememberRecent('book', b, b.category);
   const nodes = [];
   nodes.push(h('div', { class: 'card book-head book-hero' },
     cover(b, true),
@@ -1185,7 +1418,8 @@ async function viewBook([id]) {
         b.pinned ? pinnedPill('Важно · закреплено сверху') : null),
       h('h1', { class: 'h1' }, b.title),
       b.authors ? h('div', { class: 'meta' }, b.authors) : null,
-      bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null)));
+      bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null,
+      favoriteButton('book', b, b.category, null, true))));
 
   const actions = [];
   if (b.file) {
@@ -1216,8 +1450,8 @@ async function viewBook([id]) {
     nodes.push(h('div', { class: 'row' },
       h('a', { class: 'btn btn-block', href: '#/book/edit/' + b.id }, icon('edit'), 'Изменить'),
       h('button', { class: 'btn btn-danger', 'aria-label': 'Удалить книгу', onclick: async () => {
-        if (!confirm('Удалить книгу «' + b.title + '» вместе с файлом?')) return;
-        try { await api('DELETE', '/api/books/' + b.id); toast('Книга удалена'); location.hash = '#/library'; } catch (e) { handleErr(e); }
+        if (!confirm('Переместить книгу «' + b.title + '» в корзину? Восстановить её можно будет в течение 30 дней.')) return;
+        try { await api('DELETE', '/api/books/' + b.id); toast('Книга перемещена в корзину'); location.hash = '#/library'; } catch (e) { handleErr(e); }
       } }, icon('trash'))));
   }
   return nodes;
@@ -1443,6 +1677,224 @@ async function viewBookImport() {
     summary, rows, err, start));
 }
 
+// ------------------------------------------------------------------ избранное, статистика, корзина
+async function viewSaved() {
+  const [lectureData, bookData] = await Promise.all([
+    api('GET', '/api/lectures'), api('GET', '/api/books'),
+  ]);
+  const lecturesById = new Map(lectureData.lectures.map(l => [l.id, l]));
+  const booksById = new Map(bookData.books.map(b => [b.id, b]));
+  const resolve = items => items.map(entry => {
+    const item = entry.type === 'lecture' ? lecturesById.get(entry.id) : booksById.get(entry.id);
+    return item ? { entry, item } : null;
+  }).filter(Boolean);
+  const favorites = resolve(favoriteItems());
+  const recent = resolve(recentItems());
+
+  function section(title, ic, entries, emptyText, clearText, onClear, refreshOnFavorite) {
+    return h('section', { class: 'stack saved-section' },
+      h('div', { class: 'row between' },
+        h('h2', { class: 'h2' }, title),
+        entries.length ? h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onclick: () => {
+          if (!confirm(clearText)) return;
+          onClear();
+          render();
+        } }, icon('trash'), 'Очистить') : null),
+      entries.length
+        ? h('div', { class: 'stack card-grid' }, entries.map(({ entry, item }) => entry.type === 'lecture'
+          ? lectureCard(item, false, refreshOnFavorite ? () => render() : null)
+          : bookCard(item, refreshOnFavorite ? () => render() : null)))
+        : h('div', { class: 'card empty' }, h('div', { class: 'ico' }, icon(ic)), emptyText));
+  }
+
+  return [
+    h('div', { class: 'hero' },
+      h('div', { class: 'hero-kicker' }, 'РАДОСТ · НА ЭТОМ УСТРОЙСТВЕ'),
+      h('h1', { class: 'hero-title' }, 'Избранное и недавние'),
+      h('div', { class: 'hero-sub' }, 'Список хранится только на этом телефоне или компьютере и не отправляется на сервер.'),
+      h('div', { class: 'hero-stat' }, 'В избранном: ' + favorites.length + ' · недавних: ' + recent.length)),
+    section('Избранное', 'star', favorites,
+      'Нажмите звёздочку на карточке лекции или книги, и материал появится здесь.',
+      'Убрать все материалы из избранного на этом устройстве?', clearFavorites, true),
+    section('Недавно смотрели', 'clock', recent,
+      'Откройте лекцию или книгу, и она появится здесь для быстрого возврата.',
+      'Очистить список «Недавно смотрели» на этом устройстве?', clearRecent, false),
+  ];
+}
+
+async function viewMyStats() {
+  const s = await api('GET', '/api/my/stats');
+  const stat = (label, value, sub, ic) => h('div', { class: 'stat' },
+    h('div', { class: 'k' }, icon(ic), label),
+    h('div', { class: 'v' }, String(value)),
+    h('div', { class: 's' }, sub));
+  const lectureItems = s.lectures.items || [];
+  const bookItems = s.books.items || [];
+  return [
+    h('div', { class: 'hero' },
+      h('div', { class: 'hero-kicker' }, 'РАДОСТ · МОИ МАТЕРИАЛЫ'),
+      h('h1', { class: 'hero-title' }, 'Моя статистика'),
+      h('div', { class: 'hero-sub' }, 'Только ваши лекции и книги. Скачивания считаются по кнопке «Скачать», а не при обычном открытии файла.')),
+    h('div', { class: 'stats-grid' },
+      stat('Лекции', s.lectures.total, 'просмотров: ' + s.lectures.views, 'play'),
+      stat('Скачивания лекций', s.lectures.downloads, 'файлы ваших лекций', 'download'),
+      stat('Книги', s.books.total, 'скачиваний: ' + s.books.downloads, 'book'),
+      stat('В корзине', s.trash.total, 'хранятся ' + s.trash.retention_days + ' дней', 'trash')),
+    h('section', { class: 'stack' },
+      h('h2', { class: 'h2' }, 'Лекции по просмотрам'),
+      lectureItems.length ? lectureItems.map(l => h('a', { class: 'card stat-item', href: '#/lecture/' + l.id },
+        h('div', { class: 'grow' },
+          h('div', { class: 'stat-item-title' }, l.title),
+          h('div', { class: 'meta' }, l.subject + ' · ' + fmtDate(l.created_at))),
+        h('div', { class: 'badges stat-badges' },
+          l.pinned ? h('span', { class: 'badge pinned-badge' }, icon('pin'), 'Важно') : null,
+          h('span', { class: 'badge' }, icon('eye'), l.views + ' ' + plural(l.views, 'просмотр', 'просмотра', 'просмотров')),
+          h('span', { class: 'badge' }, icon('download'), String(l.downloads)),
+          h('span', { class: 'badge' }, icon('file'), String(l.files_count)),
+          h('span', { class: 'badge' }, icon('users'), String(l.groups_count)))))
+        : h('div', { class: 'card empty' }, h('div', { class: 'ico' }, icon('play')), 'У вас пока нет лекций.')),
+    h('section', { class: 'stack' },
+      h('h2', { class: 'h2' }, 'Книги по скачиваниям'),
+      bookItems.length ? bookItems.map(b => h('a', { class: 'card stat-item', href: '#/book/' + b.id },
+        h('div', { class: 'grow' },
+          h('div', { class: 'stat-item-title' }, b.title),
+          h('div', { class: 'meta' }, b.category + ' · ' + fmtDate(b.created_at))),
+        h('div', { class: 'badges stat-badges' },
+          b.pinned ? h('span', { class: 'badge pinned-badge' }, icon('pin'), 'Важно') : null,
+          h('span', { class: 'badge' }, icon('download'), b.downloads + ' ' + plural(b.downloads, 'скачивание', 'скачивания', 'скачиваний')),
+          b.has_file ? h('span', { class: 'badge' }, icon('file'), 'файл') : null,
+          b.has_link ? h('span', { class: 'badge' }, icon('external'), 'ссылка') : null,
+          !b.has_file && !b.has_link ? h('span', { class: 'badge off' }, 'нет файла') : null)))
+        : h('div', { class: 'card empty' }, h('div', { class: 'ico' }, icon('book')), 'У вас пока нет книг.')),
+    h('a', { class: 'card link-card', href: '#/trash' },
+      h('div', { class: 'link-card-ico' }, icon('trash')),
+      h('div', { class: 'grow' },
+        h('div', { class: 'link-card-title' }, 'Корзина'),
+        h('div', { class: 'meta' }, s.trash.total
+          ? 'Материалов в корзине: ' + s.trash.total + '. Их можно восстановить в течение ' + s.trash.retention_days + ' дней.'
+          : 'Удалённые лекции и книги будут храниться здесь ' + s.trash.retention_days + ' дней.')),
+      icon('next')),
+  ];
+}
+
+async function viewTrash() {
+  const data = await api('GET', '/api/trash');
+  const items = data.items || [];
+  const retention = data.retention_days || 30;
+  return [
+    h('div', { class: 'hero' },
+      h('div', { class: 'hero-kicker' }, 'РАДОСТ · ВОССТАНОВЛЕНИЕ'),
+      h('h1', { class: 'hero-title' }, 'Корзина'),
+      h('div', { class: 'hero-sub' }, me.role === 'admin'
+        ? 'Здесь удалённые лекции и книги всех преподавателей. Восстановить можно в течение ' + retention + ' дней.'
+        : 'Здесь только ваши удалённые лекции и книги. Восстановить можно в течение ' + retention + ' дней.'),
+      h('div', { class: 'hero-stat' }, items.length
+        ? items.length + ' ' + plural(items.length, 'материал', 'материала', 'материалов')
+        : 'Пока пусто')),
+    items.length ? h('div', { class: 'stack' }, items.map(item => {
+      const isLecture = item.type === 'lecture';
+      const restoreBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' },
+        icon('restore'), 'Восстановить');
+      const deleteBtn = h('button', { type: 'button', class: 'btn btn-sm btn-danger' },
+        icon('trash'), 'Удалить навсегда');
+      restoreBtn.addEventListener('click', async () => {
+        restoreBtn.disabled = true; deleteBtn.disabled = true;
+        try {
+          await api('POST', '/api/trash/' + (isLecture ? 'lectures' : 'books') + '/' + item.id + '/restore');
+          toast(isLecture ? 'Лекция восстановлена' : 'Книга восстановлена');
+          render();
+        } catch (e) {
+          restoreBtn.disabled = false; deleteBtn.disabled = false;
+          handleErr(e);
+        }
+      });
+      deleteBtn.addEventListener('click', async () => {
+        if (!confirm('Удалить «' + item.title + '» навсегда вместе с файлами? Восстановить после этого будет нельзя.')) return;
+        restoreBtn.disabled = true; deleteBtn.disabled = true;
+        try {
+          await api('DELETE', '/api/trash/' + (isLecture ? 'lectures' : 'books') + '/' + item.id);
+          toast(isLecture ? 'Лекция удалена навсегда' : 'Книга удалена навсегда');
+          render();
+        } catch (e) {
+          restoreBtn.disabled = false; deleteBtn.disabled = false;
+          handleErr(e);
+        }
+      });
+      const fileLine = isLecture
+        ? (item.files_count ? 'Файлов: ' + item.files_count + ' · ' + fmtSize(item.files_size) : 'Без файлов')
+        : (item.file_name ? item.file_name + ' · ' + fmtSize(item.file_size || 0) : 'Без файла');
+      return h('div', { class: 'card trash-item' },
+        h('div', { class: 'item-ico' }, icon(isLecture ? 'play' : 'book')),
+        h('div', { class: 'grow' },
+          h('div', { class: 'row wrap' },
+            h('span', { class: 'tag' }, isLecture ? 'Лекция' : 'Книга'),
+            h('span', { class: 'pill warn' }, 'осталось ' + item.days_left + ' ' +
+              plural(item.days_left, 'день', 'дня', 'дней'))),
+          h('h3', { class: 'trash-title' }, item.title),
+          h('div', { class: 'meta' }, item.subtitle),
+          h('div', { class: 'meta' }, fileLine),
+          me.role === 'admin' && item.owner_name
+            ? h('div', { class: 'meta' }, 'Владелец: ' + item.owner_name) : null,
+          h('div', { class: 'meta' }, 'Удалено ' + fmtDateTime(item.deleted_at) +
+            (item.deleted_by_name ? ' · ' + item.deleted_by_name : '') +
+            ' · восстановить можно до ' + fmtDate(item.restore_until))),
+        h('div', { class: 'trash-actions' }, restoreBtn, deleteBtn));
+    })) : h('div', { class: 'card empty' },
+      h('div', { class: 'ico' }, icon('trash')),
+      h('div', { class: 'big' }, 'Корзина пуста'),
+      'Удалённые лекции и книги появятся здесь и будут храниться ' + retention + ' дней.'),
+  ];
+}
+
+function readingSettingsCard() {
+  const themeButtons = new Map();
+  const sizeButtons = new Map();
+  function paint() {
+    themeButtons.forEach((btn, value) => {
+      const active = readingTheme === value;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    sizeButtons.forEach((btn, value) => {
+      const active = readingTextSize === value;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
+  const themeSeg = h('div', { class: 'seg settings-seg', role: 'group', 'aria-label': 'Тема оформления' },
+    [['dark', 'moon', 'Тёмная'], ['light', 'sun', 'Светлая'], ['system', 'phone', 'Как в системе']]
+      .map(([value, ic, label]) => {
+        const btn = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => {
+          readingTheme = value;
+          storageSet(THEME_KEY, value);
+          applyReadingSettings();
+          paint();
+        } }, icon(ic), label);
+        themeButtons.set(value, btn);
+        return btn;
+      }));
+  const sizeSeg = h('div', { class: 'seg settings-seg', role: 'group', 'aria-label': 'Размер текста' },
+    [['normal', 'Обычный'], ['large', 'Крупный'], ['xlarge', 'Очень крупный']]
+      .map(([value, label]) => {
+        const btn = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => {
+          readingTextSize = value;
+          storageSet(TEXT_SIZE_KEY, value);
+          applyReadingSettings();
+          paint();
+        } }, label);
+        sizeButtons.set(value, btn);
+        return btn;
+      }));
+  const card = h('div', { class: 'card stack reading-settings' },
+    h('h2', { class: 'h2' }, 'Настройки чтения'),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Тема'), themeSeg),
+    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Размер текста'), sizeSeg),
+    h('p', { class: 'reading-preview desc' }, 'Так будет выглядеть описание лекции или книги. Выберите размер, с которым удобно читать с телефона.'),
+    h('div', { class: 'hint' }, 'Настройки хранятся только на этом устройстве и применяются сразу.'));
+  paint();
+  return card;
+}
+
 // ------------------------------------------------------------------ профиль
 function kv(ic, k, v) {
   return h('div', { class: 'kv' }, h('div', { class: 'ico' }, icon(ic)), h('div', null, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v)));
@@ -1450,6 +1902,11 @@ function kv(ic, k, v) {
 
 async function viewProfile() {
   const nodes = [];
+  let staffStats = null;
+  if (isStaff()) {
+    try { staffStats = await api('GET', '/api/my/stats'); }
+    catch (e) { if (e && e.status === 401) throw e; }
+  }
   const displayName = me.role === 'student' ? me.group.name : me.user.full_name;
   const roleLine = me.role === 'student'
     ? 'Студент · вход по коду группы'
@@ -1470,6 +1927,27 @@ async function viewProfile() {
        me.role === 'admin' ? kv('key', 'Логин', me.user.login) : kv('key', 'Вход', 'по личному ключу'),
        kv('shield', 'Роль', roleName(me.role))];
   nodes.push(h('div', { class: 'card stack' }, h('h2', { class: 'h2' }, 'Данные'), details));
+
+  const savedCard = h('a', { class: 'card link-card', href: '#/saved' },
+    h('div', { class: 'link-card-ico' }, icon('star')),
+    h('div', { class: 'grow' },
+      h('div', { class: 'link-card-title' }, 'Избранное и недавние'),
+      h('div', { class: 'meta' }, 'В избранном: ' + favoriteItems().length +
+        ' · недавних: ' + recentItems().length + '. Хранится только на этом устройстве.')),
+    icon('next'));
+  const staffCard = isStaff() ? h('div', { class: 'card stack' },
+    h('h2', { class: 'h2' }, 'Мои материалы'),
+    staffStats ? h('div', { class: 'profile-stats' },
+      [['Лекций', staffStats.lectures.total], ['Просмотров', staffStats.lectures.views],
+       ['Скачиваний', staffStats.lectures.downloads + staffStats.books.downloads],
+       ['Книг', staffStats.books.total]].map(([label, value]) => h('div', { class: 'profile-stat' },
+        h('div', { class: 'v' }, String(value)), h('div', { class: 'k' }, label))))
+      : h('div', { class: 'hint' }, 'Статистика ваших лекций и книг, а также корзина удалённых материалов.'),
+    h('div', { class: 'row wrap' },
+      h('a', { class: 'btn btn-sm btn-primary', href: '#/my-stats' }, icon('chart'), 'Моя статистика'),
+      h('a', { class: 'btn btn-sm', href: '#/trash' }, icon('trash'),
+        'Корзина' + (staffStats && staffStats.trash.total ? ' · ' + staffStats.trash.total : '')))) : null;
+  nodes.push(savedCard, staffCard, readingSettingsCard());
 
   if (me.role === 'admin') {
     const err = h('div', { class: 'error', hidden: true });
@@ -1511,6 +1989,13 @@ async function viewAdmin() {
   let showInactive = false;   // в списке преподавателей по умолчанию только активные
   let auditAction = '';       // фильтры журнала сохраняем при перерисовке админки
   let auditActor = '';
+  const validStatsDays = [7, 14, 30];
+  const statsLoginDaysKey = 'stats-login-days';
+  const statsAddedDaysKey = 'stats-added-days';
+  let statsLoginDays = Number(storageGet(statsLoginDaysKey));
+  if (!validStatsDays.includes(statsLoginDays)) statsLoginDays = 7;
+  let statsAddedDays = Number(storageGet(statsAddedDaysKey));
+  if (!validStatsDays.includes(statsAddedDays)) statsAddedDays = 7;
   const body = h('div', { class: 'stack' });
   const seg = h('div', { class: 'seg admin-seg' });
   const head = h('div', { class: 'hero admin-hero' },
@@ -1611,7 +2096,8 @@ async function viewAdmin() {
           h('button', { class: 'code-chip', title: 'Нажмите, чтобы скопировать', onclick: () => copyText(u.key) }, u.key),
           !u.active ? h('span', { class: 'pill warn' }, 'отключён') : null),
         h('div', { class: 'meta' }, u.lectures + ' ' + plural(u.lectures, 'лекция', 'лекции', 'лекций')
-          + ' · ' + (u.books || 0) + ' ' + plural(u.books || 0, 'книга', 'книги', 'книг'))),
+          + ' · ' + (u.books || 0) + ' ' + plural(u.books || 0, 'книга', 'книги', 'книг')
+          + (u.trash ? ' · в корзине: ' + u.trash : ''))),
       h('div', { class: 'actions' },
         h('button', { class: 'btn btn-sm btn-icon', 'aria-label': 'Новый ключ', title: 'Новый ключ', onclick: async () => {
           if (!confirm('Выдать новый ключ для ' + u.full_name + '? Старый перестанет работать, преподаватель будет выведен из системы.')) return;
@@ -1645,9 +2131,11 @@ async function viewAdmin() {
       'teacher.created': 'Добавлен преподаватель', 'teacher.key_regenerated': 'Новый ключ преподавателя',
       'teacher.enabled': 'Преподаватель включён', 'teacher.disabled': 'Преподаватель отключён',
       'teacher.deleted': 'Удалён преподаватель', 'lecture.created': 'Создана лекция',
-      'lecture.updated': 'Изменена лекция', 'lecture.deleted': 'Удалена лекция',
+      'lecture.updated': 'Изменена лекция', 'lecture.deleted': 'Лекция удалена в корзину',
+      'lecture.restored': 'Лекция восстановлена из корзины', 'lecture.purged': 'Лекция окончательно удалена',
       'lecture.file_added': 'Добавлен файл лекции', 'lecture.file_deleted': 'Удалён файл лекции',
-      'book.created': 'Добавлена книга', 'book.updated': 'Изменена книга', 'book.deleted': 'Удалена книга',
+      'book.created': 'Добавлена книга', 'book.updated': 'Изменена книга', 'book.deleted': 'Книга удалена в корзину',
+      'book.restored': 'Книга восстановлена из корзины', 'book.purged': 'Книга окончательно удалена',
       'book.file_added': 'Добавлен файл книги', 'book.file_replaced': 'Заменён файл книги',
       'book.file_deleted': 'Удалён файл книги', 'import.completed': 'Импорт данных', 'books.imported': 'Импорт книг',
     };
@@ -1692,8 +2180,21 @@ async function viewAdmin() {
 
   async function statsPanel() {
     const s = await api('GET', '/api/admin/stats');
-    const loginTotal = s.logins.week.admin + s.logins.week.teacher + s.logins.week.student;
-    const allTotal = s.logins.total.admin + s.logins.total.teacher + s.logins.total.student;
+    const loginData = s.logins || {};
+    const loginPeriods = loginData.periods || { '7': loginData.week || {} };
+    const addedPeriods = (s.added && s.added.periods) || {
+      '7': {
+        lectures: s.lectures.new_7d,
+        books: s.books.new_7d,
+        groups: s.new_7d.groups,
+        teachers: s.new_7d.teachers,
+      },
+    };
+    const totalCounts = loginData.total || {};
+    const allTotal = ['admin', 'teacher', 'student']
+      .reduce((sum, r) => sum + (Number(totalCounts[r]) || 0), 0);
+    let loginDays = loginPeriods[String(statsLoginDays)] ? statsLoginDays : 7;
+    let addedDays = addedPeriods[String(statsAddedDays)] ? statsAddedDays : 7;
     const roleName = r => r === 'admin' ? 'Администраторы' : r === 'teacher' ? 'Преподаватели' : 'Студенты';
     const roleOne = r => r === 'admin' ? 'администратор' : r === 'teacher' ? 'преподаватель' : r === 'student' ? 'студент' : 'система';
 
@@ -1703,6 +2204,54 @@ async function viewAdmin() {
       h('div', { class: 's' }, sub));
     const row = (label, value) => h('div', { class: 'stat-row' }, h('span', {}, label), h('b', {}, String(value)));
 
+    const loginStatLabel = h('span', {}, '');
+    const loginStatValue = h('div', { class: 'v' }, '');
+    const loginTitle = h('h2', { class: 'h2' }, '');
+    const loginTotalValue = h('b', {}, '');
+    const loginRoleValues = {};
+    const loginRoleBars = {};
+    function periodSwitch(className, label, available, selected, onSelect) {
+      const buttons = validStatsDays.map(days => h('button', {
+        type: 'button',
+        class: days === selected ? 'active' : '',
+        'aria-pressed': String(days === selected),
+        disabled: !available[String(days)],
+        onclick: () => onSelect(days),
+      }, days + ' дней'));
+      const node = h('div', { class: 'seg stats-period ' + className, role: 'group', 'aria-label': label }, buttons);
+      function update(selectedDays) {
+        buttons.forEach((button, i) => {
+          const active = validStatsDays[i] === selectedDays;
+          button.classList.toggle('active', active);
+          button.setAttribute('aria-pressed', String(active));
+        });
+      }
+      return { node, update };
+    }
+
+    const loginPeriodSwitch = periodSwitch('login-period', 'Период входов', loginPeriods, loginDays, days => {
+      loginDays = days;
+      statsLoginDays = days;
+      storageSet(statsLoginDaysKey, String(days));
+      paintLoginPeriod();
+    });
+
+    function paintLoginPeriod() {
+      const counts = loginPeriods[String(loginDays)] || {};
+      const values = ['admin', 'teacher', 'student'].map(r => Number(counts[r]) || 0);
+      const total = values.reduce((sum, value) => sum + value, 0);
+      const title = 'Входы за ' + loginDays + ' дней';
+      loginStatLabel.textContent = title;
+      loginStatValue.textContent = String(total);
+      loginTitle.textContent = title;
+      loginTotalValue.textContent = String(total);
+      ['admin', 'teacher', 'student'].forEach((r, i) => {
+        loginRoleValues[r].textContent = String(values[i]);
+        loginRoleBars[r].style.width = (total ? Math.round(values[i] * 100 / total) : 0) + '%';
+      });
+      loginPeriodSwitch.update(loginDays);
+    }
+
     const cards = h('div', { class: 'stats-grid' },
       stat('Группы', s.groups, 'всего', 'users'),
       stat('Преподаватели', s.teachers.active, 'из ' + s.teachers.total + ' активны', 'school'),
@@ -1711,19 +2260,72 @@ async function viewAdmin() {
       stat('Файлы', s.files.total, fmtSize(s.files.bytes), 'file'),
       stat('Скачивания', s.downloads ? s.downloads.total : 0,
         'файлы лекций: ' + (s.downloads ? s.downloads.lecture_files : 0) + ' · книги: ' + (s.downloads ? s.downloads.books : 0), 'download'),
-      stat('Входы за 7 дней', loginTotal, 'всего за всё время: ' + allTotal, 'key'));
+      h('div', { class: 'stat login-stat' },
+        h('div', { class: 'k' }, icon('key'), loginStatLabel),
+        loginStatValue,
+        h('div', { class: 's' }, 'всего за всё время: ' + allTotal)));
 
-    const loginCard = h('div', { class: 'card stack' },
-      h('h2', { class: 'h2' }, 'Входы за 7 дней'),
-      ...['admin', 'teacher', 'student'].map(r => row(roleName(r), s.logins.week[r])),
+    const loginCard = h('div', { class: 'card stack stats-login-card' },
+      loginTitle,
+      loginPeriodSwitch.node,
+      ...['admin', 'teacher', 'student'].map(r => {
+        const value = h('b', {}, '');
+        const bar = h('i', { class: 'stats-period-bar-fill', 'aria-hidden': 'true' });
+        loginRoleValues[r] = value;
+        loginRoleBars[r] = bar;
+        return h('div', { class: 'stats-period-row' },
+          h('span', {}, roleName(r)), value,
+          h('div', { class: 'stats-period-bar', 'aria-hidden': 'true' }, bar));
+      }),
+      h('div', { class: 'stat-row stats-period-total' }, h('span', {}, 'Всего'), loginTotalValue),
       h('div', { class: 'hint' }, 'Всего записей в журнале: ' + s.audit + '. Ключи, коды и пароли не записываются.'));
+    paintLoginPeriod();
 
-    const newCard = h('div', { class: 'card stack' },
-      h('h2', { class: 'h2' }, 'Добавлено за 7 дней'),
-      row('Лекции', s.lectures.new_7d),
-      row('Книги', s.books.new_7d),
-      row('Группы', s.new_7d.groups),
-      row('Преподаватели', s.new_7d.teachers));
+    const addedCategories = [
+      ['lectures', 'Лекции'],
+      ['books', 'Книги'],
+      ['groups', 'Группы'],
+      ['teachers', 'Преподаватели'],
+    ];
+    const addedTitle = h('h2', { class: 'h2' }, '');
+    const addedTotalValue = h('b', {}, '');
+    const addedValues = {};
+    const addedBars = {};
+    const addedPeriodSwitch = periodSwitch('added-period', 'Период добавленного', addedPeriods, addedDays, days => {
+      addedDays = days;
+      statsAddedDays = days;
+      storageSet(statsAddedDaysKey, String(days));
+      paintAddedPeriod();
+    });
+
+    function paintAddedPeriod() {
+      const counts = addedPeriods[String(addedDays)] || {};
+      const values = addedCategories.map(([key]) => Number(counts[key]) || 0);
+      const total = values.reduce((sum, value) => sum + value, 0);
+      addedTitle.textContent = 'Добавлено за ' + addedDays + ' дней';
+      addedTotalValue.textContent = String(total);
+      addedCategories.forEach(([key], i) => {
+        addedValues[key].textContent = String(values[i]);
+        addedBars[key].style.width = (total ? Math.round(values[i] * 100 / total) : 0) + '%';
+      });
+      addedPeriodSwitch.update(addedDays);
+    }
+
+    const newCard = h('div', { class: 'card stack stats-added-card' },
+      addedTitle,
+      addedPeriodSwitch.node,
+      ...addedCategories.map(([key, label]) => {
+        const value = h('b', {}, '');
+        const bar = h('i', { class: 'stats-period-bar-fill', 'aria-hidden': 'true' });
+        addedValues[key] = value;
+        addedBars[key] = bar;
+        return h('div', { class: 'stats-period-row' },
+          h('span', {}, label), value,
+          h('div', { class: 'stats-period-bar', 'aria-hidden': 'true' }, bar));
+      }),
+      h('div', { class: 'stat-row stats-period-total' }, h('span', {}, 'Всего'), addedTotalValue),
+      h('div', { class: 'hint' }, 'Считаются записи, созданные за выбранный период.'));
+    paintAddedPeriod();
 
     const topCard = h('div', { class: 'card stack' },
       h('h2', { class: 'h2' }, 'Популярные лекции'),

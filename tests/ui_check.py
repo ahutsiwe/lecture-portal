@@ -402,6 +402,131 @@ def run(srv):
         check(resp.status == 401, "без входа файл книги не отдаётся")
         ctx.close()
 
+        print("== избранное, недавние и настройки чтения")
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=IPHONE, is_mobile=True, has_touch=True)
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        page.locator(".digit").first.click()
+        page.keyboard.type(grp["code"])
+        page.wait_for_selector(".lecture")
+        lecture_fav = page.locator(".material-card", has_text="Сложность алгоритмов").locator(".favorite-btn")
+        lecture_fav.click()
+        check(lecture_fav.get_attribute("aria-pressed") == "true" and page.locator(".lecture").count() == 3,
+              "звёздочка добавляет лекцию в избранное и не открывает карточку")
+        page.locator(".quick-seg button", has_text="Избранное").click()
+        check(page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов"],
+              "фильтр «Избранное» показывает только отмеченную лекцию")
+        page.locator(".quick-seg button", has_text="Все").click()
+        page.locator(".lecture h3", has_text="Введение в SQL").click()
+        page.wait_for_selector(".favorite-btn.with-text")
+        page.go_back()
+        page.wait_for_selector(".lecture")
+        page.locator(".quick-seg button", has_text="Недавние").click()
+        check(page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL"],
+              "открытая лекция появляется в «Недавних»")
+        page.locator(".quick-seg button", has_text="Все").click()
+        page.get_by_role("link", name="Книги").click()
+        page.wait_for_selector(".book-card")
+        page.locator(".material-card", has_text="Операционные системы").locator(".favorite-btn").click()
+        page.locator(".quick-seg button", has_text="Избранное").click()
+        check(page.locator(".book-card h3").all_inner_texts() == ["Операционные системы"],
+              "фильтр «Избранное» показывает только отмеченную книгу")
+        page.locator(".quick-seg button", has_text="Все").click()
+        page.locator(".book-card h3", has_text="Основы информационной безопасности").click()
+        page.wait_for_selector(".book-head")
+        page.go_back()
+        page.wait_for_selector(".book-card")
+        page.locator(".quick-seg button", has_text="Недавние").click()
+        check(page.locator(".book-card h3").all_inner_texts() == ["Основы информационной безопасности"],
+              "открытая книга появляется в «Недавних»")
+        page.get_by_role("link", name="Профиль").click()
+        page.wait_for_selector("a[href='#/saved']")
+        saved_card_text = page.locator("a[href='#/saved']").inner_text()
+        check("В избранном: 2" in saved_card_text and "недавних: 2" in saved_card_text,
+              "в профиле посчитаны избранные и недавние материалы")
+        page.locator("a[href='#/saved']").click()
+        page.wait_for_selector(".saved-section")
+        saved_text = page.locator(".content").inner_text()
+        check(page.locator(".saved-section").count() == 2 and
+              all(title in saved_text for title in ("Сложность алгоритмов", "Введение в SQL",
+                                                     "Операционные системы", "Основы информационной безопасности")),
+              "страница «Избранное и недавние» показывает лекции и книги")
+        page.get_by_role("link", name="Профиль").click()
+        page.wait_for_selector(".reading-settings")
+        page.locator(".reading-settings button", has_text="Светлая").click()
+        page.locator(".reading-settings button", has_text="Очень крупный").click()
+        check(page.evaluate("document.documentElement.dataset.theme") == "light" and
+              page.evaluate("document.documentElement.dataset.textSize") == "xlarge" and
+              page.locator(".reading-preview").evaluate("e => getComputedStyle(e).fontSize") == "20px" and
+              page.evaluate("document.documentElement.scrollWidth") <= 390,
+              "светлая тема и крупный текст применяются сразу без горизонтальной прокрутки")
+        page.screenshot(path=str(SHOTS / "14-reading-settings.png"))
+        page.reload()
+        page.wait_for_selector(".reading-settings")
+        check(page.evaluate("document.documentElement.dataset.theme") == "light" and
+              page.evaluate("document.documentElement.dataset.textSize") == "xlarge" and
+              page.locator(".reading-settings button", has_text="Светлая").get_attribute("aria-pressed") == "true" and
+              page.locator(".reading-settings button", has_text="Очень крупный").get_attribute("aria-pressed") == "true",
+              "настройки чтения сохраняются после перезагрузки")
+        check(page.locator(".reading-settings .h2").evaluate("e => getComputedStyle(e).fontSize") == "22.5px" and
+              page.locator(".reading-settings .settings-seg button", has_text="Очень крупный").evaluate(
+                  "e => getComputedStyle(e).fontSize") == "16.25px",
+              "крупный текст увеличивает заголовки и подписи настроек, а не только пример")
+        page.get_by_role("link", name="Лекции").click()
+        page.wait_for_selector(".hero-title")
+        hero = page.evaluate("""() => {
+            const hero = document.querySelector('.hero'); const title = document.querySelector('.hero-title');
+            const sub = document.querySelector('.hero-sub');
+            return {bg: getComputedStyle(hero).backgroundImage, color: getComputedStyle(title).color,
+                    sub: getComputedStyle(sub).color};
+        }""")
+        check(hero["color"] == "rgb(23, 32, 58)" and "rgb(255, 255, 255)" in hero["bg"] and
+              hero["sub"] == "rgb(92, 105, 134)",
+              "светлая тема: заголовок и подзаголовок героя читаются на светлом фоне")
+        check(page.locator(".hero-title").evaluate("e => getComputedStyle(e).fontSize") == "40px" and
+              page.locator(".lecture h3").first.evaluate("e => getComputedStyle(e).fontSize") == "22.5px" and
+              page.locator(".lecture .meta").first.evaluate("e => getComputedStyle(e).fontSize") == "17.5px" and
+              page.evaluate("document.documentElement.scrollWidth") <= 390,
+              "крупный текст увеличивает заголовок, название лекции и дату без горизонтальной прокрутки")
+        page.locator(".favorite-btn").first.click()
+        page.wait_for_selector("#toast.show")
+        page.wait_for_timeout(300)  # ждём завершения плавного появления уведомления
+        toast_colors = page.evaluate("""() => {
+            const s = getComputedStyle(document.getElementById('toast'));
+            return [s.backgroundColor, s.color];
+        }""")
+        check(toast_colors == ["rgb(255, 255, 255)", "rgb(23, 32, 58)"],
+              "светлая тема: всплывающее уведомление не сливается с фоном")
+        ctx.close()
+
+        print("== настройки чтения: системная тема и узкий экран")
+        ctx = browser.new_context(viewport={"width": 360, "height": 740}, user_agent=IPHONE, is_mobile=True,
+                                  has_touch=True, color_scheme="light")
+        ctx.add_init_script("localStorage.setItem('portal-theme','system');"
+                            "localStorage.setItem('portal-text-size','xlarge');")
+        page = ctx.new_page()
+        watch(page)
+        page.goto(base)
+        page.wait_for_selector(".digit")
+        check(page.evaluate("document.documentElement.dataset.theme") == "light",
+              "тема «Как в системе» следует светлой теме устройства")
+        login_seg = page.evaluate("""() => {
+            const seg = document.querySelector('.login-card .seg');
+            const buttons = [...seg.querySelectorAll('button')];
+            return {fits: seg.scrollWidth <= seg.clientWidth &&
+                    buttons.every(b => b.scrollWidth <= b.clientWidth + 1),
+                    pageFits: document.documentElement.scrollWidth <= 360};
+        }""")
+        check(login_seg["fits"] and login_seg["pageFits"],
+              "на экране 360 px при крупном тексте вкладки входа не выходят за карточку")
+        page.emulate_media(color_scheme="dark")
+        page.wait_for_timeout(100)
+        check(page.evaluate("document.documentElement.dataset.theme") == "dark",
+              "тема «Как в системе» переключается на тёмную вслед за устройством")
+        ctx.close()
+
         print("== библиотека: преподаватель добавляет книгу через форму")
         ctx = browser.new_context(viewport={"width": 390, "height": 844}, user_agent=IPHONE, is_mobile=True, has_touch=True)
         ctx.add_cookies([{"name": "sid", "value": teacher.cookie, "url": base}])
@@ -532,10 +657,48 @@ def run(srv):
         page.wait_for_selector(".stat")
         stats_text = page.locator(".content").inner_text()
         check("Группы" in stats_text and "Преподаватели" in stats_text, "в статистике есть карточки групп и преподавателей")
-        check("Входы за 7 дней" in stats_text, "в статистике есть входы за 7 дней")
+        check("Входы за 7 дней" in stats_text and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "7 дней",
+              "в статистике по умолчанию выбраны входы за 7 дней")
+        check("Добавлено за 7 дней" in stats_text and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "7 дней",
+              "в статистике по умолчанию выбрано добавленное за 7 дней")
         check("Скачивания" in stats_text and "файлы лекций" in stats_text and "книги" in stats_text,
               "в статистике есть скачивания файлов лекций и книг")
         check(tr["key"] not in stats_text and grp["code"] not in stats_text, "в статистике нет ключей и кодов")
+        page.locator(".added-period button", has_text="14 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Добавлено за 14 дней" in stats_text and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "14 дней" and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "7 дней",
+              "переключатель показывает добавленное за 14 дней и не меняет период входов")
+        page.locator(".added-period button", has_text="30 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Добавлено за 30 дней" in stats_text and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              page.evaluate("document.documentElement.scrollWidth") <= 360,
+              "переключатель показывает добавленное за 30 дней без горизонтальной прокрутки")
+        page.locator(".login-period button", has_text="14 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Входы за 14 дней" in stats_text and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "14 дней",
+              "переключатель показывает входы за 14 дней")
+        page.locator(".login-period button", has_text="30 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Входы за 30 дней" in stats_text and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              page.evaluate("document.documentElement.scrollWidth") <= 360,
+              "переключатель показывает входы за 30 дней без горизонтальной прокрутки")
+        page.get_by_role("button", name="Журнал").click()
+        page.wait_for_selector("select[aria-label='Фильтр по действию']")
+        page.get_by_role("button", name="Статистика").click()
+        page.wait_for_selector(".login-period")
+        page.wait_for_selector(".added-period")
+        check(page.locator(".login-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              "Входы за 30 дней" in page.locator(".content").inner_text() and
+              "Добавлено за 30 дней" in page.locator(".content").inner_text(),
+              "выбранные периоды входов и добавленного сохраняются при переходе между вкладками админки")
         page.screenshot(path=str(SHOTS / "11-admin-stats.png"))
         extra = admin.post("/api/admin/users", {"full_name": "Тестов Т.Т."})["user"]
         page.on("dialog", lambda d: d.accept())
@@ -591,6 +754,53 @@ def run(srv):
         page.screenshot(path=str(SHOTS / "12-lecture-form.png"))
         page.locator(".pin-toggle").click()
         check(not pin.is_checked(), "переключатель закрепления лекции выключается повторным нажатием")
+
+        other_teacher_user = admin.post("/api/admin/users", {"full_name": "Чужая статистика UI"})["user"]
+        other_teacher = Client(srv.port)
+        assert other_teacher.post("/api/login/teacher", {"key": other_teacher_user["key"]}).status == 200
+        other_teacher.post("/api/lectures", {"title": "Чужая лекция для статистики UI", "subject": "Предмет",
+                                             "group_ids": [grp["id"]]})
+        other_teacher.post("/api/books", {"title": "Чужая книга для статистики UI", "category": "Раздел",
+                                           "link": "https://example.org/other-stats"})
+        trash_lecture = teacher.post("/api/lectures", {"title": "Лекция для корзины UI", "subject": "Предмет",
+                                                       "group_ids": [grp["id"]]})["lecture"]
+        trash_book = add_book(title="Книга для корзины UI", category="Раздел", link="https://example.org/trash-ui")
+        teacher.req("DELETE", "/api/lectures/%d" % trash_lecture["id"])
+        teacher.req("DELETE", "/api/books/%d" % trash_book["id"])
+        page.once("dialog", lambda d: d.accept())  # форма лекции спросит про несохранённые изменения
+        page.goto(base + "/#/profile")
+        page.wait_for_selector(".profile-stats")
+        check("Мои материалы" in page.locator(".content").inner_text() and
+              page.locator("a[href='#/my-stats']").count() == 1 and
+              page.locator("a[href='#/trash']").count() == 1,
+              "в профиле преподавателя есть своя статистика и корзина")
+        page.locator("a[href='#/my-stats']").click()
+        page.wait_for_selector(".stats-grid")
+        my_stats_text = page.locator(".content").inner_text()
+        check("Сложность алгоритмов" in my_stats_text and
+              "Чужая лекция для статистики UI" not in my_stats_text and
+              "Чужая книга для статистики UI" not in my_stats_text and
+              "Книга для корзины UI" not in my_stats_text,
+              "личная статистика показывает только свои активные материалы")
+        page.locator("a[href='#/trash']").click()
+        page.wait_for_selector(".trash-item")
+        lecture_item = page.locator(".trash-item", has_text="Лекция для корзины UI")
+        check(lecture_item.count() == 1 and "осталось 30 дней" in lecture_item.inner_text(),
+              "в корзине видна удалённая лекция и срок восстановления")
+        lecture_item.get_by_role("button", name="Восстановить").click()
+        lecture_item.wait_for(state="detached")
+        check(teacher.get("/api/lectures/%d" % trash_lecture["id"]).status == 200,
+              "лекция восстанавливается из корзины кнопкой в интерфейсе")
+        book_item = page.locator(".trash-item", has_text="Книга для корзины UI")
+        page.screenshot(path=str(SHOTS / "15-trash.png"))
+        page.once("dialog", lambda d: d.accept())
+        book_item.get_by_role("button", name="Удалить навсегда").click()
+        book_item.wait_for(state="detached")
+        check(teacher.get("/api/books/%d" % trash_book["id"]).status == 404 and
+              page.evaluate("document.documentElement.scrollWidth") <= 390,
+              "книга окончательно удаляется из корзины без горизонтальной прокрутки")
+        teacher.req("DELETE", "/api/lectures/%d" % trash_lecture["id"])
+        teacher.req("DELETE", "/api/trash/lectures/%d" % trash_lecture["id"])
         ctx.close()
 
         print("== ряд предметов на компьютере")
