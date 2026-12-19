@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -367,10 +368,110 @@ class PortalTests(unittest.TestCase):
             self.assertIn(role, s["logins"]["total"])
             self.assertIn(role, s["logins"]["week"])
             self.assertGreaterEqual(s["logins"]["total"][role], 1)
+        self.assertEqual(set(s["logins"]["periods"]), {"7", "14", "30"})
+        self.assertEqual(s["logins"]["week"], s["logins"]["periods"]["7"])
+        for role in ("admin", "teacher", "student"):
+            self.assertLessEqual(s["logins"]["periods"]["7"][role], s["logins"]["periods"]["14"][role])
+            self.assertLessEqual(s["logins"]["periods"]["14"][role], s["logins"]["periods"]["30"][role])
+            self.assertLessEqual(s["logins"]["periods"]["30"][role], s["logins"]["total"][role])
+        self.assertEqual(set(s["added"]["periods"]), {"7", "14", "30"})
+        legacy_added = {
+            "lectures": s["lectures"]["new_7d"],
+            "books": s["books"]["new_7d"],
+            "groups": s["new_7d"]["groups"],
+            "teachers": s["new_7d"]["teachers"],
+        }
+        for kind, legacy_value in legacy_added.items():
+            self.assertEqual(s["added"]["periods"]["7"][kind], legacy_value, kind)
+            self.assertLessEqual(s["added"]["periods"]["7"][kind], s["added"]["periods"]["14"][kind])
+            self.assertLessEqual(s["added"]["periods"]["14"][kind], s["added"]["periods"]["30"][kind])
         self.assertIsInstance(s["top_lectures"], list)
         self.assertIsInstance(s["top_subjects"], list)
         self.assertIsInstance(s["recent_logins"], list)
         self.assertGreaterEqual(s["audit"], 1)
+
+    def test_stats_login_periods_count_only_logins_inside_period(self):
+        srv = Server()
+        try:
+            admin = Client(srv.port)
+            self.assertEqual(admin.post("/api/login/admin", {"login": "admin", "password": ADMIN_PW}).status, 200)
+            before = admin.get("/api/admin/stats")["logins"]
+            now = int(time.time())
+            entries = [
+                ("student.login", now - 6 * 86400),
+                ("student.login", now - 10 * 86400),
+                ("teacher.login", now - 20 * 86400),
+                ("admin.login", now - 40 * 86400),
+                ("student.login_failed", now - 86400),
+            ]
+            conn = sqlite3.connect(str(srv.data / "portal.db"))
+            try:
+                conn.executemany(
+                    "INSERT INTO audit_log (actor_name, actor_role, action, details, created_at) VALUES (?, ?, ?, ?, ?)",
+                    [("Тест", action.split(".")[0], action, "Тестовая запись", created_at)
+                     for action, created_at in entries])
+                conn.commit()
+            finally:
+                conn.close()
+            after = admin.get("/api/admin/stats")["logins"]
+            expected = {
+                "7": {"admin": 0, "teacher": 0, "student": 1},
+                "14": {"admin": 0, "teacher": 0, "student": 2},
+                "30": {"admin": 0, "teacher": 1, "student": 2},
+            }
+            for days, roles in expected.items():
+                for role, delta in roles.items():
+                    self.assertEqual(after["periods"][days][role] - before["periods"][days][role], delta,
+                                     "%s дней, %s" % (days, role))
+            self.assertEqual(after["week"], after["periods"]["7"])
+            for role, delta in {"admin": 1, "teacher": 1, "student": 2}.items():
+                self.assertEqual(after["total"][role] - before["total"][role], delta, role)
+        finally:
+            srv.stop()
+
+    def test_stats_added_periods_count_only_created_inside_period(self):
+        srv = Server()
+        try:
+            admin = Client(srv.port)
+            self.assertEqual(admin.post("/api/login/admin", {"login": "admin", "password": ADMIN_PW}).status, 200)
+            before = admin.get("/api/admin/stats")
+            group = admin.post("/api/admin/groups", {"name": "ПЕРИОД ТЕСТ"})["group"]
+            teacher_user = admin.post("/api/admin/users", {"full_name": "Периодова П.П."})["user"]
+            teacher = Client(srv.port)
+            self.assertEqual(teacher.post("/api/login/teacher", {"key": teacher_user["key"]}).status, 200)
+            lecture = teacher.post("/api/lectures", {
+                "title": "Лекция для периода", "subject": "Тест", "group_ids": [group["id"]],
+            })["lecture"]
+            book = teacher.post("/api/books", {
+                "title": "Книга для периода", "category": "Тест", "link": "https://example.org/period",
+            })["book"]
+            now = int(time.time())
+            conn = sqlite3.connect(str(srv.data / "portal.db"))
+            try:
+                conn.execute("UPDATE lectures SET created_at=? WHERE id=?", (now - 6 * 86400, lecture["id"]))
+                conn.execute("UPDATE books SET created_at=? WHERE id=?", (now - 10 * 86400, book["id"]))
+                conn.execute("UPDATE groups SET created_at=? WHERE id=?", (now - 20 * 86400, group["id"]))
+                conn.execute("UPDATE users SET created_at=? WHERE id=?", (now - 40 * 86400, teacher_user["id"]))
+                conn.commit()
+            finally:
+                conn.close()
+            after = admin.get("/api/admin/stats")
+            expected = {
+                "7": {"lectures": 1, "books": 0, "groups": 0, "teachers": 0},
+                "14": {"lectures": 1, "books": 1, "groups": 0, "teachers": 0},
+                "30": {"lectures": 1, "books": 1, "groups": 1, "teachers": 0},
+            }
+            for days, kinds in expected.items():
+                for kind, delta in kinds.items():
+                    self.assertEqual(
+                        after["added"]["periods"][days][kind] - before["added"]["periods"][days][kind],
+                        delta, "%s дней, %s" % (days, kind))
+            self.assertEqual(after["lectures"]["new_7d"] - before["lectures"]["new_7d"], 1)
+            self.assertEqual(after["books"]["new_7d"] - before["books"]["new_7d"], 0)
+            self.assertEqual(after["new_7d"]["groups"] - before["new_7d"]["groups"], 0)
+            self.assertEqual(after["new_7d"]["teachers"] - before["new_7d"]["teachers"], 0)
+        finally:
+            srv.stop()
 
     def test_pinned_lecture_and_book_sort_first(self):
         from urllib.parse import quote

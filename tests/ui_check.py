@@ -532,10 +532,48 @@ def run(srv):
         page.wait_for_selector(".stat")
         stats_text = page.locator(".content").inner_text()
         check("Группы" in stats_text and "Преподаватели" in stats_text, "в статистике есть карточки групп и преподавателей")
-        check("Входы за 7 дней" in stats_text, "в статистике есть входы за 7 дней")
+        check("Входы за 7 дней" in stats_text and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "7 дней",
+              "в статистике по умолчанию выбраны входы за 7 дней")
+        check("Добавлено за 7 дней" in stats_text and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "7 дней",
+              "в статистике по умолчанию выбрано добавленное за 7 дней")
         check("Скачивания" in stats_text and "файлы лекций" in stats_text and "книги" in stats_text,
               "в статистике есть скачивания файлов лекций и книг")
         check(tr["key"] not in stats_text and grp["code"] not in stats_text, "в статистике нет ключей и кодов")
+        page.locator(".added-period button", has_text="14 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Добавлено за 14 дней" in stats_text and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "14 дней" and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "7 дней",
+              "переключатель показывает добавленное за 14 дней и не меняет период входов")
+        page.locator(".added-period button", has_text="30 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Добавлено за 30 дней" in stats_text and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              page.evaluate("document.documentElement.scrollWidth") <= 360,
+              "переключатель показывает добавленное за 30 дней без горизонтальной прокрутки")
+        page.locator(".login-period button", has_text="14 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Входы за 14 дней" in stats_text and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "14 дней",
+              "переключатель показывает входы за 14 дней")
+        page.locator(".login-period button", has_text="30 дней").click()
+        stats_text = page.locator(".content").inner_text()
+        check("Входы за 30 дней" in stats_text and
+              page.locator(".login-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              page.evaluate("document.documentElement.scrollWidth") <= 360,
+              "переключатель показывает входы за 30 дней без горизонтальной прокрутки")
+        page.get_by_role("button", name="Журнал").click()
+        page.wait_for_selector("select[aria-label='Фильтр по действию']")
+        page.get_by_role("button", name="Статистика").click()
+        page.wait_for_selector(".login-period")
+        page.wait_for_selector(".added-period")
+        check(page.locator(".login-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              page.locator(".added-period button[aria-pressed='true']").inner_text() == "30 дней" and
+              "Входы за 30 дней" in page.locator(".content").inner_text() and
+              "Добавлено за 30 дней" in page.locator(".content").inner_text(),
+              "выбранные периоды входов и добавленного сохраняются при переходе между вкладками админки")
         page.screenshot(path=str(SHOTS / "11-admin-stats.png"))
         extra = admin.post("/api/admin/users", {"full_name": "Тестов Т.Т."})["user"]
         page.on("dialog", lambda d: d.accept())

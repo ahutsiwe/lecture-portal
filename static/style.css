@@ -442,6 +442,20 @@ a.card.book-card { display: flex; gap: 14px; align-items: flex-start; }
 .stat-row:last-child { border-bottom: 0; }
 .stat-row span { color: var(--muted); min-width: 0; }
 .stat-row b { color: var(--text); white-space: nowrap; }
+.stats-period { align-self: stretch; padding: 3px; border-radius: 15px; }
+.stats-period button { padding: 8px 4px; border-radius: 12px; font-size: 13.5px; }
+.stats-period button:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+.stats-period button:disabled { opacity: .45; cursor: not-allowed; }
+.stats-period-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.stats-period-row > span { color: var(--muted); min-width: 0; }
+.stats-period-row > b { color: var(--text); white-space: nowrap; }
+.stats-period-bar { grid-column: 1 / -1; height: 5px; overflow: hidden; border-radius: 999px; background: rgba(255, 255, 255, .07); }
+.stats-period-bar-fill { display: block; width: 0; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .25s ease; }
+.stats-period-total { border-bottom: 0; font-weight: 800; }
+.stats-period-total span { color: var(--text); }
+@media (prefers-reduced-motion: reduce) {
+  .stats-period-bar-fill { transition: none; }
+}
 
 @media (max-width: 640px) {
   .admin-seg { display: grid; grid-template-columns: 1fr 1fr; }

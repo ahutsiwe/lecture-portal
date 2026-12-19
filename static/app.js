@@ -1511,6 +1511,13 @@ async function viewAdmin() {
   let showInactive = false;   // в списке преподавателей по умолчанию только активные
   let auditAction = '';       // фильтры журнала сохраняем при перерисовке админки
   let auditActor = '';
+  const validStatsDays = [7, 14, 30];
+  const statsLoginDaysKey = 'stats-login-days';
+  const statsAddedDaysKey = 'stats-added-days';
+  let statsLoginDays = Number(storageGet(statsLoginDaysKey));
+  if (!validStatsDays.includes(statsLoginDays)) statsLoginDays = 7;
+  let statsAddedDays = Number(storageGet(statsAddedDaysKey));
+  if (!validStatsDays.includes(statsAddedDays)) statsAddedDays = 7;
   const body = h('div', { class: 'stack' });
   const seg = h('div', { class: 'seg admin-seg' });
   const head = h('div', { class: 'hero admin-hero' },
@@ -1692,8 +1699,21 @@ async function viewAdmin() {
 
   async function statsPanel() {
     const s = await api('GET', '/api/admin/stats');
-    const loginTotal = s.logins.week.admin + s.logins.week.teacher + s.logins.week.student;
-    const allTotal = s.logins.total.admin + s.logins.total.teacher + s.logins.total.student;
+    const loginData = s.logins || {};
+    const loginPeriods = loginData.periods || { '7': loginData.week || {} };
+    const addedPeriods = (s.added && s.added.periods) || {
+      '7': {
+        lectures: s.lectures.new_7d,
+        books: s.books.new_7d,
+        groups: s.new_7d.groups,
+        teachers: s.new_7d.teachers,
+      },
+    };
+    const totalCounts = loginData.total || {};
+    const allTotal = ['admin', 'teacher', 'student']
+      .reduce((sum, r) => sum + (Number(totalCounts[r]) || 0), 0);
+    let loginDays = loginPeriods[String(statsLoginDays)] ? statsLoginDays : 7;
+    let addedDays = addedPeriods[String(statsAddedDays)] ? statsAddedDays : 7;
     const roleName = r => r === 'admin' ? 'Администраторы' : r === 'teacher' ? 'Преподаватели' : 'Студенты';
     const roleOne = r => r === 'admin' ? 'администратор' : r === 'teacher' ? 'преподаватель' : r === 'student' ? 'студент' : 'система';
 
@@ -1703,6 +1723,54 @@ async function viewAdmin() {
       h('div', { class: 's' }, sub));
     const row = (label, value) => h('div', { class: 'stat-row' }, h('span', {}, label), h('b', {}, String(value)));
 
+    const loginStatLabel = h('span', {}, '');
+    const loginStatValue = h('div', { class: 'v' }, '');
+    const loginTitle = h('h2', { class: 'h2' }, '');
+    const loginTotalValue = h('b', {}, '');
+    const loginRoleValues = {};
+    const loginRoleBars = {};
+    function periodSwitch(className, label, available, selected, onSelect) {
+      const buttons = validStatsDays.map(days => h('button', {
+        type: 'button',
+        class: days === selected ? 'active' : '',
+        'aria-pressed': String(days === selected),
+        disabled: !available[String(days)],
+        onclick: () => onSelect(days),
+      }, days + ' дней'));
+      const node = h('div', { class: 'seg stats-period ' + className, role: 'group', 'aria-label': label }, buttons);
+      function update(selectedDays) {
+        buttons.forEach((button, i) => {
+          const active = validStatsDays[i] === selectedDays;
+          button.classList.toggle('active', active);
+          button.setAttribute('aria-pressed', String(active));
+        });
+      }
+      return { node, update };
+    }
+
+    const loginPeriodSwitch = periodSwitch('login-period', 'Период входов', loginPeriods, loginDays, days => {
+      loginDays = days;
+      statsLoginDays = days;
+      storageSet(statsLoginDaysKey, String(days));
+      paintLoginPeriod();
+    });
+
+    function paintLoginPeriod() {
+      const counts = loginPeriods[String(loginDays)] || {};
+      const values = ['admin', 'teacher', 'student'].map(r => Number(counts[r]) || 0);
+      const total = values.reduce((sum, value) => sum + value, 0);
+      const title = 'Входы за ' + loginDays + ' дней';
+      loginStatLabel.textContent = title;
+      loginStatValue.textContent = String(total);
+      loginTitle.textContent = title;
+      loginTotalValue.textContent = String(total);
+      ['admin', 'teacher', 'student'].forEach((r, i) => {
+        loginRoleValues[r].textContent = String(values[i]);
+        loginRoleBars[r].style.width = (total ? Math.round(values[i] * 100 / total) : 0) + '%';
+      });
+      loginPeriodSwitch.update(loginDays);
+    }
+
     const cards = h('div', { class: 'stats-grid' },
       stat('Группы', s.groups, 'всего', 'users'),
       stat('Преподаватели', s.teachers.active, 'из ' + s.teachers.total + ' активны', 'school'),
@@ -1711,19 +1779,72 @@ async function viewAdmin() {
       stat('Файлы', s.files.total, fmtSize(s.files.bytes), 'file'),
       stat('Скачивания', s.downloads ? s.downloads.total : 0,
         'файлы лекций: ' + (s.downloads ? s.downloads.lecture_files : 0) + ' · книги: ' + (s.downloads ? s.downloads.books : 0), 'download'),
-      stat('Входы за 7 дней', loginTotal, 'всего за всё время: ' + allTotal, 'key'));
+      h('div', { class: 'stat login-stat' },
+        h('div', { class: 'k' }, icon('key'), loginStatLabel),
+        loginStatValue,
+        h('div', { class: 's' }, 'всего за всё время: ' + allTotal)));
 
-    const loginCard = h('div', { class: 'card stack' },
-      h('h2', { class: 'h2' }, 'Входы за 7 дней'),
-      ...['admin', 'teacher', 'student'].map(r => row(roleName(r), s.logins.week[r])),
+    const loginCard = h('div', { class: 'card stack stats-login-card' },
+      loginTitle,
+      loginPeriodSwitch.node,
+      ...['admin', 'teacher', 'student'].map(r => {
+        const value = h('b', {}, '');
+        const bar = h('i', { class: 'stats-period-bar-fill', 'aria-hidden': 'true' });
+        loginRoleValues[r] = value;
+        loginRoleBars[r] = bar;
+        return h('div', { class: 'stats-period-row' },
+          h('span', {}, roleName(r)), value,
+          h('div', { class: 'stats-period-bar', 'aria-hidden': 'true' }, bar));
+      }),
+      h('div', { class: 'stat-row stats-period-total' }, h('span', {}, 'Всего'), loginTotalValue),
       h('div', { class: 'hint' }, 'Всего записей в журнале: ' + s.audit + '. Ключи, коды и пароли не записываются.'));
+    paintLoginPeriod();
 
-    const newCard = h('div', { class: 'card stack' },
-      h('h2', { class: 'h2' }, 'Добавлено за 7 дней'),
-      row('Лекции', s.lectures.new_7d),
-      row('Книги', s.books.new_7d),
-      row('Группы', s.new_7d.groups),
-      row('Преподаватели', s.new_7d.teachers));
+    const addedCategories = [
+      ['lectures', 'Лекции'],
+      ['books', 'Книги'],
+      ['groups', 'Группы'],
+      ['teachers', 'Преподаватели'],
+    ];
+    const addedTitle = h('h2', { class: 'h2' }, '');
+    const addedTotalValue = h('b', {}, '');
+    const addedValues = {};
+    const addedBars = {};
+    const addedPeriodSwitch = periodSwitch('added-period', 'Период добавленного', addedPeriods, addedDays, days => {
+      addedDays = days;
+      statsAddedDays = days;
+      storageSet(statsAddedDaysKey, String(days));
+      paintAddedPeriod();
+    });
+
+    function paintAddedPeriod() {
+      const counts = addedPeriods[String(addedDays)] || {};
+      const values = addedCategories.map(([key]) => Number(counts[key]) || 0);
+      const total = values.reduce((sum, value) => sum + value, 0);
+      addedTitle.textContent = 'Добавлено за ' + addedDays + ' дней';
+      addedTotalValue.textContent = String(total);
+      addedCategories.forEach(([key], i) => {
+        addedValues[key].textContent = String(values[i]);
+        addedBars[key].style.width = (total ? Math.round(values[i] * 100 / total) : 0) + '%';
+      });
+      addedPeriodSwitch.update(addedDays);
+    }
+
+    const newCard = h('div', { class: 'card stack stats-added-card' },
+      addedTitle,
+      addedPeriodSwitch.node,
+      ...addedCategories.map(([key, label]) => {
+        const value = h('b', {}, '');
+        const bar = h('i', { class: 'stats-period-bar-fill', 'aria-hidden': 'true' });
+        addedValues[key] = value;
+        addedBars[key] = bar;
+        return h('div', { class: 'stats-period-row' },
+          h('span', {}, label), value,
+          h('div', { class: 'stats-period-bar', 'aria-hidden': 'true' }, bar));
+      }),
+      h('div', { class: 'stat-row stats-period-total' }, h('span', {}, 'Всего'), addedTotalValue),
+      h('div', { class: 'hint' }, 'Считаются записи, созданные за выбранный период.'));
+    paintAddedPeriod();
 
     const topCard = h('div', { class: 'card stack' },
       h('h2', { class: 'h2' }, 'Популярные лекции'),

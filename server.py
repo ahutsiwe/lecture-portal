@@ -1712,7 +1712,8 @@ def export_audit_csv(h):
 # ----- статистика (только администратор) ---------------------------------
 @route("GET", r"/api/admin/stats", auth="admin")
 def admin_stats(h):
-    week = now() - 7 * 86400
+    current = now()
+    week = current - 7 * 86400
     with db() as conn:
         groups = conn.execute("SELECT COUNT(*) FROM groups").fetchone()[0]
         teachers, teachers_active = conn.execute(
@@ -1728,11 +1729,25 @@ def admin_stats(h):
         book_downloads = conn.execute("SELECT COALESCE(SUM(downloads),0) FROM books").fetchone()[0]
         audit_total = conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0]
 
-        groups_week = conn.execute("SELECT COUNT(*) FROM groups WHERE created_at>=?", (week,)).fetchone()[0]
-        teachers_week = conn.execute(
-            "SELECT COUNT(*) FROM users WHERE role='teacher' AND created_at>=?", (week,)).fetchone()[0]
-        lectures_week = conn.execute("SELECT COUNT(*) FROM lectures WHERE created_at>=?", (week,)).fetchone()[0]
-        books_week = conn.execute("SELECT COUNT(*) FROM books WHERE created_at>=?", (week,)).fetchone()[0]
+        # Добавленное тоже отдаём сразу за все периоды, чтобы переключатель не делал повторных запросов.
+        # Старые поля new_7d ниже сохранены для прежних клиентов и равны периоду в 7 дней.
+        added_queries = {
+            "lectures": "SELECT COUNT(*) FROM lectures WHERE created_at>=?",
+            "books": "SELECT COUNT(*) FROM books WHERE created_at>=?",
+            "groups": "SELECT COUNT(*) FROM groups WHERE created_at>=?",
+            "teachers": "SELECT COUNT(*) FROM users WHERE role='teacher' AND created_at>=?",
+        }
+        added_periods = {
+            str(days): {
+                name: conn.execute(sql, (current - days * 86400,)).fetchone()[0]
+                for name, sql in added_queries.items()
+            }
+            for days in (7, 14, 30)
+        }
+        groups_week = added_periods["7"]["groups"]
+        teachers_week = added_periods["7"]["teachers"]
+        lectures_week = added_periods["7"]["lectures"]
+        books_week = added_periods["7"]["books"]
 
         def logins(action, since=None):
             sql = "SELECT COUNT(*) FROM audit_log WHERE action=?"
@@ -1744,7 +1759,13 @@ def admin_stats(h):
 
         roles = ("admin", "teacher", "student")
         by_role = {r: logins(r + ".login") for r in roles}
-        by_role_week = {r: logins(r + ".login", week) for r in roles}
+        # Все периоды отдаём сразу: переключатель в админке не делает повторных запросов.
+        # Поле week ниже сохранено для старых клиентов, оно равно периоду в 7 дней.
+        by_role_periods = {
+            str(days): {r: logins(r + ".login", current - days * 86400) for r in roles}
+            for days in (7, 14, 30)
+        }
+        by_role_week = by_role_periods["7"]
 
         top_lectures = [dict(r) for r in conn.execute(
             "SELECT id, title, subject, views FROM lectures ORDER BY views DESC, id DESC LIMIT 5")]
@@ -1767,7 +1788,8 @@ def admin_stats(h):
                       "lecture_files": file_downloads, "books": book_downloads},
         "audit": audit_total,
         "new_7d": {"groups": groups_week, "teachers": teachers_week},
-        "logins": {"total": by_role, "week": by_role_week},
+        "added": {"periods": added_periods},
+        "logins": {"total": by_role, "week": by_role_week, "periods": by_role_periods},
         "top_lectures": top_lectures,
         "top_subjects": top_subjects,
         "recent_logins": recent_logins,
