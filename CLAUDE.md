@@ -21,6 +21,7 @@ python3 server.py --attach-book-files books/books-catalog.json  # прикреп
 python3 import_groups.py / import_teachers.py    # группы / преподаватели из groups-schedule.txt / teachers-schedule.txt
 python3 -m unittest discover -s tests            # 85 автотестов (70 в test_api.py, 8 в test_import.py, 7 в test_first_run.py), ~30 секунд
 python3 tests/ui_check.py                        # 163 проверки в браузере (нужен Playwright + chromium), ~2 минуты
+python3 tests/catalog_check.py                   # браузерный сценарий поиска, фильтров, прокрутки и формы лекции (нужен Playwright + chromium)
 docker compose up -d --build                     # боевой запуск (см. docs/DEPLOY.md)
 ```
 
@@ -44,6 +45,10 @@ docker compose up -d --build                     # боевой запуск (с
 Таблица `books`, маршруты `/api/books[...]`, файлы `GET /files/book/{id}`, вкладка «Книги» (`viewLibrary`, `viewBook`, `viewBookForm`, `viewBookImport` — массовая загрузка — в `app.js`; массовая загрузка работает поверх обычного API, по одной книге: создать запись, затем прикрепить файл). Отличие от лекций: **каталог общий** — читают все вошедшие, добавляют преподаватели и администратор, править и удалять может автор книги и администратор (чужая книга → **403**, а не 404, потому что она и так видна). Студенты видят только книги, у которых есть файл или ссылка (`book_where`). Форматы файлов — `BOOK_ALLOWED` (PDF, EPUB, DjVu), у лекций набор прежний. Ссылка на внешнюю библиотеку — только `http(s)` (`read_link`: иначе в `href` можно подсунуть `javascript:`). Загрузка и выдача файлов — общие функции `read_upload_headers`, `stream_upload`, `send_stored`: правим их — проверяем и лекции, и книги. Синхронизация — `GET /api/books/state`, у списка в `app.js` свой адрес проверки (`reload.stateUrl`).
 
 Каталог книг под специальности техникума — в `books/`: `books/books-catalog.json` (35 бесплатных книг, 15 разделов; поля формы книги + технические `access` и `can_upload`), `books/books-paid.json` (38 платных учебников — только для справки, в портал не импортируются), `books/README.md` (описание и порядок загрузки), `books/download-open-books.sh` + `books/books-files.list` (скачивают открытые PDF в `books/files/book-NN.pdf`, папка в `.gitignore`). Загрузка в базу: `python3 server.py --import-books books/books-catalog.json` (книги от имени администратора, только со ссылкой, повторный запуск пропускает пары «название + авторы», плохие строки пропускаются), затем `bash books/download-open-books.sh` и `python3 server.py --attach-book-files books/books-catalog.json`: файлы `book-NN` из `files/` рядом с каталогом проверяются по сигнатуре (PDF/EPUB/DjVu), копируются в `uploads/` под случайным именем, запись книги и её источник обновляются, в журнал пишется `book.file_added`; повторный запуск пропускает книги с файлом. Массовая загрузка файлов в интерфейсе (`viewBookImport`) работает по-прежнему через обычный API.
+
+### Поиск, фильтры и оформление каталогов
+
+Поиск в лекциях и книгах ищет слова в любом порядке по всем полям материала (название, предмет/раздел, преподаватель/автор, год, описание, имена файлов, группы). Кнопка «Фильтры» раскрывает выбор предмета/раздела и типа материала (`catalogTools`, `matchesWords`, `matchesFormat` в `app.js`); сброс — `Сбросить`. При возврате из лекции или книги кнопкой «Назад» восстанавливается место в списке и прокрутка ряда предметов. Дизайн: `static/campus.svg` в заголовках и на входе, тёмная/светлая тема и размер текста.
 
 ### Избранное, настройки чтения, личная статистика и корзина
 
