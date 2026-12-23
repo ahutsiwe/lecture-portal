@@ -49,6 +49,7 @@ def check(srv):
         p.wait_for_selector('.section-card')
         assert p.locator('.section-card').count()==3
         assert not p.locator('.lecture').count()
+        assert p.locator('.quick-label').first.inner_text() == 'Предметы'
         snap('desktop')
         for w in [320,360,390,430,550,768,900,1040,1060,1200]:
             p.set_viewport_size({'width':w,'height':850})
@@ -109,6 +110,8 @@ def check(srv):
         p.evaluate("localStorage.setItem('portal-theme','light')")
         p.reload()
         p.wait_for_selector('.section-card')
+        assert p.locator('.quick-label').first.inner_text() == 'Разделы'
+        assert p.locator('.section-meta').all_inner_texts() == ['1 книга'] * 3
         snap('books')
         search.fill('2024 дейт')
         assert p.locator('.book-card').count()==1

@@ -776,21 +776,31 @@ function matchesFormat(item, format) {
   return item.file && item.file.ext.toLowerCase() === format;
 }
 
-function catalogHeading(catalog, section, searchTitle, forms) {
-  const kicker = h('div', { class: 'hero-kicker', hidden: !section }, catalog);
+function catalogHeading(kind, catalog, section, forms) {
+  const subject = kind === 'lecture' && !!section;
+  const searchTitle = kind === 'lecture' ? 'Поиск лекций' : 'Поиск книг';
+  // Код отделяем только для отображения. Имя в адресе и фильтрах остаётся полным.
+  const parts = subject && section.match(/^([А-ЯЁ]{2,6}\.\d{1,3}(?:\.\d{1,3})*)\s+(.+)$/u);
+  const name = parts ? parts[2] : section;
+  const back = subject ? h('a', { class: 'subjects-link', href: '#/',
+    onclick: () => Object.assign(filters.lecture.root, { q: '', format: '', view: 'all' })
+  }, icon('back'), 'Все предметы') : null;
+  const kicker = h('div', { class: 'hero-kicker', hidden: !section || subject }, catalog);
   const title = h('h1', { class: 'hero-title' });
   const stat = h('span', { class: 'hero-stat', role: 'status' });
-  const node = h('div', { class: 'hero catalog-title' }, kicker, title, h('div', { class: 'hero-sub' }, stat));
+  const node = h('div', { class: subject ? 'subject-heading' : 'hero catalog-title' },
+    back, kicker, title, h('div', { class: 'hero-sub' }, stat));
   function update(query, found, overview) {
-    title.textContent = query ? searchTitle : section || catalog;
+    title.textContent = query ? searchTitle : name || catalog;
     kicker.textContent = query && section ? section : catalog;
     if (node.isConnected) document.title = title.textContent + ' — ' + cfg.title;
     if (!query) {
-      stat.textContent = overview;
+      stat.textContent = parts ? parts[1] + ' · ' + overview : overview;
       return;
     }
     const verb = plural(found, 'найдена', 'найдено', 'найдено');
-    stat.textContent = 'По запросу «' + query + '» ' + verb + ' ' + found + ' ' + plural(found, ...forms);
+    const result = 'По запросу «' + query + '» ' + verb + ' ' + found + ' ' + plural(found, ...forms);
+    stat.textContent = subject ? section + ' · ' + result : result;
   }
   return { node, update };
 }
@@ -851,6 +861,18 @@ function decodeSection(value) {
 function sectionHref(kind, name) {
   return (kind === 'lecture' ? '#/subject/' : '#/library/section/') + encodeURIComponent(name);
 }
+// Раздел поднимается, пока в нём есть хотя бы один видимый закреплённый материал.
+function catalogSections(items, field) {
+  const names = new Set();
+  const pinned = new Set();
+  for (const item of items) {
+    names.add(item[field]);
+    if (item.pinned) pinned.add(item[field]);
+  }
+  return [...names].sort((a, b) =>
+    Number(pinned.has(b)) - Number(pinned.has(a)) || a.localeCompare(b, 'ru'));
+}
+
 function sectionCard(kind, name, detail, badges) {
   return h('a', { class: 'card section-card', href: sectionHref(kind, name),
     // Вход в раздел с корневого экрана — с чистого листа; возврат кнопкой
@@ -905,15 +927,15 @@ async function viewLectures(params) {
   syncToken = first.token;
   let subjects = [];
   const calcSubjects = () => {
-    subjects = [...new Set(lectures.map(l => l.subject))].sort((a, b) => a.localeCompare(b, 'ru'));
+    subjects = catalogSections(lectures, 'subject');
   };
   calcSubjects();
 
   const list = h('div', { class: 'stack section-grid' });
-  const hero = catalogHeading(me.role === 'teacher' ? 'Мои лекции' : 'Лекции', selected, 'Поиск лекций', ['лекция', 'лекции', 'лекций']);
+  const hero = catalogHeading('lecture', me.role === 'teacher' ? 'Мои лекции' : 'Лекции', selected, ['лекция', 'лекции', 'лекций']);
   const quickSwitch = quickViewSwitch('Показывать лекции', state.view,
     { all: selected ? lectures.filter(l => l.subject === selected).length : subjects.length, favorites: 0, recent: 0 },
-    value => { state.view = value; paint(); }, selected ? 'Все' : 'Разделы');
+    value => { state.view = value; paint(); }, selected ? 'Все' : 'Предметы');
   const adders = selected && isStaff() ? h('div', { class: 'row wrap' },
     h('a', { class: 'btn btn-sm btn-primary', href: '#/new',
       onclick: () => { pendingSubject = selected; } }, icon('plus'), 'Добавить лекцию в этот предмет')) : null;
@@ -1282,7 +1304,7 @@ async function viewForm(params) {
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Группы, которым доступна лекция'),
       groupsRes.groups.length ? [groupsRes.groups.length > 6 ? groupQuery : null, groupBox, groupSummary] : h('div', { class: 'hint' }, 'Групп пока нет — попросите администратора создать их.')),
     h('div', { class: 'field' },
-      pinToggle(pinned, 'Закрепить сверху списка', 'Лекция получит пометку «Важно» и будет первой у выбранных групп при любой сортировке.')),
+      pinToggle(pinned, 'Закрепить сверху списка', 'Лекция получит пометку «Важно» и поднимется в начало списка. Её предмет тоже поднимется в каталоге.')),
     h('h2', { class: 'h2' }, 'Материалы лекции'),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'lecture-description' }, 'Описание'), desc),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'lecture-video' }, 'Ссылка на видео'), video,
@@ -1348,12 +1370,12 @@ async function viewLibrary(params) {
   // Разделы считаем по видимым книгам: счётчик на карточке должен совпадать
   // с тем, что человек увидит внутри, а пустых разделов быть не должно.
   const calcCategories = () => {
-    categories = [...new Set(books.map(b => b.category))].sort((a, b) => a.localeCompare(b, 'ru'));
+    categories = catalogSections(books, 'category');
   };
   calcCategories();
 
   const list = h('div', { class: 'stack section-grid' });
-  const hero = catalogHeading('Книги', selected, 'Поиск книг', ['книга', 'книги', 'книг']);
+  const hero = catalogHeading('book', 'Книги', selected, ['книга', 'книги', 'книг']);
   const quickSwitch = quickViewSwitch('Показывать книги', state.view,
     { all: selected ? books.filter(b => b.category === selected).length : categories.length, favorites: 0, recent: 0 },
     value => { state.view = value; paint(); }, selected ? 'Все' : 'Разделы');
@@ -1411,12 +1433,8 @@ async function viewLibrary(params) {
       books.forEach(b => grouped.get(b.category).push(b));
       fill(list, categories.map(category => {
         const items = grouped.get(category);
-        const files = items.filter(b => b.file).length;
-        const links = items.filter(b => b.link).length;
         const pinned = items.filter(b => b.pinned).length;
-        const detail = [items.length + ' ' + plural(items.length, 'книга', 'книги', 'книг'),
-          files ? 'с файлами: ' + files : '', links ? 'по ссылке: ' + links : '']
-          .filter(Boolean).join(' · ');
+        const detail = items.length + ' ' + plural(items.length, 'книга', 'книги', 'книг');
         return sectionCard('book', category, detail,
           [pinned ? pinnedPill('Важно: ' + pinned) : null]);
       }));
@@ -1656,7 +1674,7 @@ async function viewBookForm(params) {
       h('div', { class: 'field grow2' }, h('label', { class: 'label' }, 'Издательство'), publisher)),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Описание'), desc),
     h('div', { class: 'field' },
-      pinToggle(pinned, 'Закрепить сверху каталога', 'Книга получит пометку «Важно» и будет первой в библиотеке и в своём разделе.')),
+      pinToggle(pinned, 'Закрепить сверху каталога', 'Книга получит пометку «Важно» и поднимется в начало списка. Её раздел тоже поднимется в каталоге.')),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Файл книги'),
       fileBox, picker,
       h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), hadFile || pending ? 'Заменить файл' : 'Выбрать файл'),

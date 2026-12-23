@@ -101,10 +101,17 @@ def run(srv):
         page.wait_for_selector(".section-card")
         check(page.locator(".section-card").count() == 2 and page.locator(".lecture").count() == 0,
               "студент сначала видит предметы, а не общий список лекций")
-        check(page.locator(".section-title").all_inner_texts() == ["МДК.01.02 Базы данных", "Основы алгоритмизации"] and
-              "2 лекции" in page.locator(".section-card").first.inner_text() and
+        check(page.locator(".section-title").all_inner_texts() == ["Основы алгоритмизации", "МДК.01.02 Базы данных"] and
+              "2 лекции" in page.locator(".section-card").last.inner_text() and
               page.locator(".pinned-pill").count() == 1,
-              "на карточках предметов видны число лекций и пометка о важной лекции")
+              "предмет с закреплённой лекцией стоит первым, на карточках видны счётчики")
+        page.locator(".section-card", has_text="МДК.01.02").click()
+        page.wait_for_selector(".subject-heading")
+        check(page.locator(".hero-title").inner_text() == "Базы данных" and
+              page.locator(".hero-stat").inner_text() == "МДК.01.02 · 2 лекции",
+              "внутри предмета код отделён от названия и показан рядом с количеством лекций")
+        page.get_by_role("link", name="Все предметы", exact=True).click()
+        page.wait_for_selector(".section-card")
         check("null" not in page.locator(".content").inner_text(), "в списке нет лишнего текста «null»")
         check(page.locator(".new-pill").count() == 0, "первый вход: уже существующие лекции не помечены новыми")
         page.fill("input[type=search]", "Иванова")
@@ -317,6 +324,10 @@ def run(srv):
             time.sleep(0.2)
         check(page.locator(".section-card").count() == 5 and page.locator(".book-card").count() == 0,
               "новые разделы появились на экране библиотеки без перезагрузки")
+        check(page.locator(".section-title").all_inner_texts() == [
+                  "МДК.02 Системы", "АА.01 Первый раздел", "ММ.01 Средний раздел",
+                  "ОП.01 Основы ИБ", "ЯЯ.02 Последний раздел"],
+              "раздел с закреплённой книгой стоит первым, остальные идут по алфавиту")
         page.fill("input[type=search]", "Шаньгин")
         check(page.locator(".book-card").count() == 5,
               "поиск с экрана разделов ищет по всем книгам")
