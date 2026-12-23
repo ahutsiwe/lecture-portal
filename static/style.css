@@ -100,7 +100,7 @@ h1, h2, h3, p { margin: 0; }
 .hero-kicker { color: var(--accent2); font-size: 12px; font-weight: 700; letter-spacing: 1.5px; }
 .hero-title { font-size: calc(32px * var(--text-scale)); line-height: 1.12; font-weight: 700; letter-spacing: -.8px; overflow-wrap: anywhere; }
 .hero-sub, .hero-stat { margin-top: 6px; color: #cad7f6; font-size: calc(14px * var(--text-scale)); }
-.hero-sub .hero-stat { display: inline; font: inherit; color: inherit; }
+.hero-sub .hero-stat { overflow-wrap: anywhere; display: inline; font: inherit; color: inherit; }
 .hero.catalog-title { display: flex; flex-direction: column; justify-content: center; min-height: 104px; padding-right: 44%; }
 .catalog-title::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
@@ -501,6 +501,7 @@ body { font-size: calc(16px * var(--text-scale)); }
 .material-card > a.card { height: 100%; }
 /* Звёздочка занимает только верхний правый угол: заголовок не должен переноситься по буквам из-за отступа на всю карточку. */
 .material-card .lecture > .row.between,
+.material-card .lecture > h3:first-child,
 .material-card .book-card .grow > div:first-child { padding-right: 46px; }
 .favorite-btn {
   position: absolute; top: 12px; right: 12px; z-index: 2;
@@ -783,6 +784,7 @@ a.card.section-card { display: flex; align-items: center; gap: 14px; min-height:
 .material-card .badge .ico { display: flex; }
 .material-card .favorite-btn { top: 6px; right: 7px; border: none; background: transparent; }
 .material-card h3 { margin-top: 6px; }
+.material-card .lecture > h3:first-child { margin-top: 0; }
 .material-card .meta { overflow-wrap: anywhere; }
 .material-card .book-card .grow > div:first-child, .material-card .lecture > .row { min-height: 24px; }
 .detail-page { width: 100%; max-width: 840px; align-self: center; margin-inline: auto; }

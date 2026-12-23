@@ -59,6 +59,10 @@ def check(srv):
         search=p.locator('input[type=search]')
         search.fill('иванова   SQL конспект')
         assert p.locator('.lecture').count()==1
+        assert p.locator('.hero-title').inner_text() == 'Поиск лекций'
+        assert p.locator('.hero-stat').inner_text() == 'По запросу «иванова SQL конспект» найдена 1 лекция'
+        assert p.locator('.lecture .tag').inner_text() == 'Базы данных'
+        assert p.locator('.quick-seg button').first.inner_text().strip() == 'Все'
         p.locator('.filters-toggle').click()
         p.get_by_label('Тип материала',exact=True).select_option('pdf')
         assert p.locator('.lecture').count()==1
@@ -76,6 +80,10 @@ def check(srv):
         p.locator('.section-card',has_text='Базы данных').click()
         p.wait_for_selector('.lecture')
         assert p.locator('.lecture').count()==4
+        assert p.locator('.hero-title').inner_text() == 'Базы данных'
+        assert not p.locator('.lecture .tag').count()
+        assert p.locator('.lecture > h3:first-child').count() == 4
+        assert p.get_by_label('Сортировка лекций').locator('option').all_text_contents() == ['По дате', 'По названию']
         search.fill('сети')
         assert not p.locator('.lecture').count()
         search.fill('')
@@ -104,6 +112,7 @@ def check(srv):
         snap('books')
         search.fill('2024 дейт')
         assert p.locator('.book-card').count()==1
+        assert p.locator('.hero-stat').inner_text() == 'По запросу «2024 дейт» найдена 1 книга'
         search.fill('')
         assert p.locator('.section-card').count()==3
         assert not p.locator('.book-card').count()

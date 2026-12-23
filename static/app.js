@@ -257,11 +257,11 @@ function quickViewSwitch(label, current, counts, onChange, allLabel) {
     options.map(([value, ic, text]) => {
       const btn = h('button', {
         type: 'button', 'aria-pressed': String(current === value), onclick: () => onChange(value),
-      }, icon(ic), text, h('span', { class: 'quick-count' }, ''));
+      }, icon(ic), h('span', { class: 'quick-label' }, text), h('span', { class: 'quick-count' }, ''));
       buttons.set(value, btn);
       return btn;
     }));
-  function update(nextCurrent, nextCounts) {
+  function update(nextCurrent, nextCounts, searching = false) {
     buttons.forEach((btn, value) => {
       const active = value === nextCurrent;
       btn.classList.toggle('active', active);
@@ -269,7 +269,8 @@ function quickViewSwitch(label, current, counts, onChange, allLabel) {
       const count = btn.querySelector('.quick-count');
       const n = Number(nextCounts[value]) || 0;
       count.textContent = String(n);
-      count.hidden = !n;
+      count.hidden = !n || searching;
+      if (value === 'all') btn.querySelector('.quick-label').textContent = searching ? 'Все' : allLabel;
     });
   }
   update(current, counts);
@@ -775,6 +776,25 @@ function matchesFormat(item, format) {
   return item.file && item.file.ext.toLowerCase() === format;
 }
 
+function catalogHeading(catalog, section, searchTitle, forms) {
+  const kicker = h('div', { class: 'hero-kicker', hidden: !section }, catalog);
+  const title = h('h1', { class: 'hero-title' });
+  const stat = h('span', { class: 'hero-stat', role: 'status' });
+  const node = h('div', { class: 'hero catalog-title' }, kicker, title, h('div', { class: 'hero-sub' }, stat));
+  function update(query, found, overview) {
+    title.textContent = query ? searchTitle : section || catalog;
+    kicker.textContent = query && section ? section : catalog;
+    if (node.isConnected) document.title = title.textContent + ' — ' + cfg.title;
+    if (!query) {
+      stat.textContent = overview;
+      return;
+    }
+    const verb = plural(found, 'найдена', 'найдено', 'найдено');
+    stat.textContent = 'По запросу «' + query + '» ' + verb + ' ' + found + ' ' + plural(found, ...forms);
+  }
+  return { node, update };
+}
+
 // Панель каталога: поиск, тип материала и сортировка. Предмет или раздел
 // сюда больше не входит — это отдельный экран, а не фильтр общего списка.
 function catalogTools(kind, quick, search, sort, state, paint, selected) {
@@ -814,8 +834,9 @@ function catalogTools(kind, quick, search, sort, state, paint, selected) {
     // а на экране разделов сортировать материалы ещё нечего.
     order.hidden = !showSort || state.view !== 'all';
     toggle.classList.toggle('selected', !!type.value);
-    summary.hidden = !state.q && !type.value;
-    result.textContent = ['Найдено ' + found + ' из ' + total, selected,
+    const searching = !!state.q.trim();
+    summary.hidden = !searching && !type.value;
+    result.textContent = [!searching && ('Найдено ' + found + ' из ' + total), !searching && selected,
       type.value && type.selectedOptions[0].textContent].filter(Boolean).join(' · ');
   }
   return { node, update };
@@ -844,14 +865,14 @@ function sectionCard(kind, name, detail, badges) {
     h('span', { class: 'section-arrow', 'aria-hidden': 'true' }, icon('next')));
 }
 
-function lectureCard(l, isNew, onFavoriteChange) {
+function lectureCard(l, isNew, onFavoriteChange, showSubject = true) {
   const videoCount = (l.video ? 1 : 0) + l.files.filter(f => f.kind === 'video').length;
   const documents = l.files.filter(f => f.kind !== 'video');
   const other = documents.length;
   const fileLabel = other === 1 ? documents[0].name.match(/\.([a-z0-9]{2,5})$/i)?.[1].toUpperCase() : '';
   return h('div', { class: 'material-card' },
     h('a', { class: 'card lecture' + (isNew ? ' is-new' : '') + (l.pinned ? ' is-pinned' : ''), href: '#/lecture/' + l.id },
-      h('div', { class: 'row between' }, h('span', { class: 'tag' }, l.subject)),
+      showSubject ? h('div', { class: 'row between' }, h('span', { class: 'tag' }, l.subject)) : null,
       h('h3', null, l.title),
       h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
       h('div', { class: 'badges' },
@@ -889,11 +910,7 @@ async function viewLectures(params) {
   calcSubjects();
 
   const list = h('div', { class: 'stack section-grid' });
-  const heroStat = h('div', { class: 'hero-stat' });
-  const hero = h('div', { class: 'hero catalog-title' },
-    selected ? h('div', { class: 'hero-kicker' }, me.role === 'teacher' ? 'Мои лекции' : 'Лекции') : null,
-    h('h1', { class: 'hero-title' }, selected || (me.role === 'teacher' ? 'Мои лекции' : 'Лекции')),
-    h('div', { class: 'hero-sub' }, heroStat));
+  const hero = catalogHeading(me.role === 'teacher' ? 'Мои лекции' : 'Лекции', selected, 'Поиск лекций', ['лекция', 'лекции', 'лекций']);
   const quickSwitch = quickViewSwitch('Показывать лекции', state.view,
     { all: selected ? lectures.filter(l => l.subject === selected).length : subjects.length, favorites: 0, recent: 0 },
     value => { state.view = value; paint(); }, selected ? 'Все' : 'Разделы');
@@ -911,7 +928,7 @@ async function viewLectures(params) {
       favorites: sectionItems.filter(l => favorites.has(l.id)).length,
       recent: sectionItems.filter(l => recent.has(l.id)).length,
     };
-    quickSwitch.update(state.view, counts);
+    quickSwitch.update(state.view, counts, !!q);
     // Корневой экран — только предметы. Лекции всех предметов показываем,
     // когда человек сам ищет, открыл избранное/недавние или выбрал тип материала.
     const browsingSections = !selected && state.view === 'all' && !q && !state.format;
@@ -930,12 +947,12 @@ async function viewLectures(params) {
       // Закреплённые лекции всегда сверху, выбранная сортировка работает внутри каждой группы.
       shown.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (lectureSort === 'title'
         ? a.title.localeCompare(b.title, 'ru')
-        : lectureSort === 'subject'
+        : !selected && lectureSort === 'subject'
           ? a.subject.localeCompare(b.subject, 'ru') || b.created_at - a.created_at
           : b.created_at - a.created_at));
     }
     const newCount = sectionItems.filter(l => newLectureIds.has(l.id)).length;
-    heroStat.textContent = selected
+    hero.update(state.q.trim(), shown.length, selected
       ? (sectionItems.length
         ? sectionItems.length + ' ' + plural(sectionItems.length, 'лекция', 'лекции', 'лекций') + (newCount ? ' · новых: ' + newCount : '')
         : 'В этом предмете пока нет лекций')
@@ -943,7 +960,7 @@ async function viewLectures(params) {
         ? 'Выберите предмет · ' + lectures.length + ' ' + plural(lectures.length, 'лекция', 'лекции', 'лекций') +
           ' · ' + subjects.length + ' ' + plural(subjects.length, 'предмет', 'предмета', 'предметов') +
           (newCount ? ' · новых: ' + newCount : '')
-        : 'Нет лекций';
+        : 'Нет лекций');
     tools.update(sectionItems.length, browsingSections ? subjects.length : shown.length, !browsingSections);
     if (browsingSections) {
       list.className = 'stack section-grid';
@@ -1003,9 +1020,9 @@ async function viewLectures(params) {
         all: selected ? sectionItems.length : subjects.length,
         favorites: sectionItems.filter(l => fav.has(l.id)).length,
         recent: sectionItems.filter(l => rec.has(l.id)).length,
-      });
+      }, !!q);
     };
-    fill(list, shown.map(l => lectureCard(l, newLectureIds.has(l.id), onFavoriteChange)));
+    fill(list, shown.map(l => lectureCard(l, newLectureIds.has(l.id), onFavoriteChange, !selected)));
   }
 
   const search = h('input', {
@@ -1019,7 +1036,7 @@ async function viewLectures(params) {
   },
     h('option', { value: 'date', selected: lectureSort === 'date' }, 'По дате'),
     h('option', { value: 'title', selected: lectureSort === 'title' }, 'По названию'),
-    h('option', { value: 'subject', selected: lectureSort === 'subject' }, 'По предмету'));
+    selected ? null : h('option', { value: 'subject', selected: lectureSort === 'subject' }, 'По предмету'));
   const tools = catalogTools('lecture', quickSwitch.node, search, sortSelect, state, paint, selected);
   paint();
 
@@ -1040,7 +1057,7 @@ async function viewLectures(params) {
   const noticeSlot = h('div', { class: 'notice-slot' });
   fill(noticeSlot, updateNotice());
   reload.refreshNotice = () => fill(noticeSlot, updateNotice());
-  return Object.assign([hero, noticeSlot, adders, tools.node, list], { reload });
+  return Object.assign([hero.node, noticeSlot, adders, tools.node, list], { reload });
 }
 
 // ------------------------------------------------------------------ лекция
@@ -1336,11 +1353,7 @@ async function viewLibrary(params) {
   calcCategories();
 
   const list = h('div', { class: 'stack section-grid' });
-  const heroStat = h('div', { class: 'hero-stat' });
-  const hero = h('div', { class: 'hero catalog-title' },
-    selected ? h('div', { class: 'hero-kicker' }, 'Книги') : null,
-    h('h1', { class: 'hero-title' }, selected || 'Книги'),
-    h('div', { class: 'hero-sub' }, heroStat));
+  const hero = catalogHeading('Книги', selected, 'Поиск книг', ['книга', 'книги', 'книг']);
   const quickSwitch = quickViewSwitch('Показывать книги', state.view,
     { all: selected ? books.filter(b => b.category === selected).length : categories.length, favorites: 0, recent: 0 },
     value => { state.view = value; paint(); }, selected ? 'Все' : 'Разделы');
@@ -1354,7 +1367,7 @@ async function viewLibrary(params) {
       all: selected ? sectionItems.length : categories.length,
       favorites: sectionItems.filter(b => favorites.has(b.id)).length,
       recent: sectionItems.filter(b => recent.has(b.id)).length,
-    });
+    }, !!q);
     // Как и в лекциях: сначала разделы, а общий список — только для поиска,
     // избранного, недавних и фильтра по типу материала.
     const browsingSections = !selected && state.view === 'all' && !q && !state.format;
@@ -1375,14 +1388,14 @@ async function viewLibrary(params) {
           ? a.category.localeCompare(b.category, 'ru') || a.title.localeCompare(b.title, 'ru')
           : a.title.localeCompare(b.title, 'ru')));
     }
-    heroStat.textContent = selected
+    hero.update(state.q.trim(), shown.length, selected
       ? (sectionItems.length
         ? sectionItems.length + ' ' + plural(sectionItems.length, 'книга', 'книги', 'книг')
         : 'В этом разделе пока нет книг')
       : books.length
         ? 'Выберите раздел · ' + books.length + ' ' + plural(books.length, 'книга', 'книги', 'книг') +
           ' · ' + categories.length + ' ' + plural(categories.length, 'раздел', 'раздела', 'разделов')
-        : 'Нет книг';
+        : 'Нет книг');
     tools.update(sectionItems.length, browsingSections ? categories.length : shown.length, !browsingSections);
     if (browsingSections) {
       list.className = 'stack section-grid';
@@ -1442,7 +1455,7 @@ async function viewLibrary(params) {
         all: selected ? sectionItems.length : categories.length,
         favorites: sectionItems.filter(b => fav.has(b.id)).length,
         recent: sectionItems.filter(b => rec.has(b.id)).length,
-      });
+      }, !!q);
     };
     fill(list, shown.map(b => bookCard(b, onFavoriteChange)));
   }
@@ -1481,7 +1494,7 @@ async function viewLibrary(params) {
       selected ? 'Добавить книгу в этот раздел' : 'Добавить книгу'),
     h('a', { class: 'btn btn-sm', href: '#/book/import',
       onclick: () => { pendingCategory = selected; } }, icon('file'), 'Загрузить несколько')) : null;
-  return Object.assign([hero, adders, tools.node, list,
+  return Object.assign([hero.node, adders, tools.node, list,
     h('p', { class: 'hint' }, 'Книги размещены для обучения в техникуме. Не распространяйте файлы за его пределами.')], { reload });
 }
 
