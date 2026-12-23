@@ -1,7 +1,7 @@
 'use strict';
 // Сервис-воркер: страница открывается и без сети (показывает оболочку и понятное сообщение).
 // Личные данные не кэшируются: запросы к /api/, /files/ и /download/ всегда идут напрямую на сервер.
-const CACHE = 'lectures-shell-v3';
+const CACHE = 'lectures-shell-v4';
 const SHELL = ['/', '/app.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/campus.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 const SLOW_MS = 4000; // если сеть отвечает дольше — показываем сохранённую копию, а свежую подгружаем в фоне
 

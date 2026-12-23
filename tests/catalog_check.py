@@ -46,7 +46,9 @@ def check(srv):
         p.wait_for_selector('.digit')
         snap('login')
         p.locator('.digit').first.fill(groups[0]['code'])
-        p.wait_for_selector('.lecture')
+        p.wait_for_selector('.section-card')
+        assert p.locator('.section-card').count()==3
+        assert not p.locator('.lecture').count()
         snap('desktop')
         for w in [320,360,390,430,550,768,900,1040,1060,1200]:
             p.set_viewport_size({'width':w,'height':850})
@@ -59,20 +61,28 @@ def check(srv):
         assert p.locator('.lecture').count()==1
         p.locator('.filters-toggle').click()
         p.get_by_label('Тип материала',exact=True).select_option('pdf')
-        p.get_by_label('Предмет',exact=True).select_option('Компьютерные сети')
-        assert not p.locator('.lecture').count()
+        assert p.locator('.lecture').count()==1
         search.fill('')
-        assert p.locator('.lecture').count()==2
+        assert p.locator('.lecture').count()==5
         snap('filter')
         p.locator('.clear-all').click()
-        assert p.locator('.lecture').count()==10
+        assert p.locator('.section-card').count()==3
+        assert not p.locator('.lecture').count()
         p.get_by_label('Тип материала',exact=True).select_option('pinned')
         assert p.locator('.lecture').count()==1
         p.locator('.clear-all').click()
+        assert p.locator('.section-card').count()==3
         p.locator('.filters-toggle').click()
+        p.locator('.section-card',has_text='Базы данных').click()
+        p.wait_for_selector('.lecture')
+        assert p.locator('.lecture').count()==4
+        search.fill('сети')
+        assert not p.locator('.lecture').count()
+        search.fill('')
+        assert p.locator('.lecture').count()==4
         p.evaluate('window.scrollTo(0,600)')
         p.wait_for_timeout(100)
-        link=p.locator('.lecture').nth(4)
+        link=p.locator('.lecture').nth(3)
         p.evaluate("window.addEventListener('click',()=>window.initialY=window.scrollY,{capture:true,once:true})")
         link.click()
         p.wait_for_selector('.lecture-detail')
@@ -80,15 +90,23 @@ def check(srv):
         p.wait_for_selector('.lecture')
         p.wait_for_timeout(150)
         assert p.evaluate('window.scrollY === window.initialY && initialY > 0'), p.evaluate('[scrollY,initialY,history.state]')
+        p.locator('button[aria-label=Назад]').click()
+        p.wait_for_selector('.section-card')
+        assert p.locator('.section-card').count()==3
+        assert search.input_value()==''
         p.locator('.tab[href="#/library"]').click()
-        p.wait_for_selector('.book-card')
+        p.wait_for_selector('.section-card')
+        assert p.locator('.section-card').count()==3
+        assert not p.locator('.book-card').count()
         p.evaluate("localStorage.setItem('portal-theme','light')")
         p.reload()
-        p.wait_for_selector('.book-card')
+        p.wait_for_selector('.section-card')
         snap('books')
         search.fill('2024 дейт')
         assert p.locator('.book-card').count()==1
         search.fill('')
+        assert p.locator('.section-card').count()==3
+        assert not p.locator('.book-card').count()
         p.locator('.filters-toggle').click()
         p.get_by_label('Тип материала',exact=True).select_option('pdf')
         assert p.locator('.book-card').count()==1

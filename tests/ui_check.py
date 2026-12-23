@@ -98,12 +98,19 @@ def run(srv):
               "неверный код → сообщение и число оставшихся попыток")
         page.locator(".digit").first.click()
         page.keyboard.type(grp["code"])
-        page.wait_for_selector(".lecture")
-        check(page.locator(".lecture").count() == 3, "студент видит 3 лекции своей группы")
-        check(page.locator(".lecture h3").first.inner_text() == "Сложность алгоритмов" and page.locator(".pinned-pill").count() == 1,
-              "закреплённая лекция показана первой с пометкой «Важно»")
+        page.wait_for_selector(".section-card")
+        check(page.locator(".section-card").count() == 2 and page.locator(".lecture").count() == 0,
+              "студент сначала видит предметы, а не общий список лекций")
+        check(page.locator(".section-title").all_inner_texts() == ["МДК.01.02 Базы данных", "Основы алгоритмизации"] and
+              "2 лекции" in page.locator(".section-card").first.inner_text() and
+              page.locator(".pinned-pill").count() == 1,
+              "на карточках предметов видны число лекций и пометка о важной лекции")
         check("null" not in page.locator(".content").inner_text(), "в списке нет лишнего текста «null»")
         check(page.locator(".new-pill").count() == 0, "первый вход: уже существующие лекции не помечены новыми")
+        page.fill("input[type=search]", "Иванова")
+        check(page.locator(".lecture").count() == 3 and
+              page.locator(".lecture h3").first.inner_text() == "Сложность алгоритмов",
+              "поиск с экрана предметов ищет по всем лекциям, закреплённая показана первой")
         page.select_option("select[aria-label='Сортировка лекций']", "title")
         check(page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов", "Введение в SQL", "Реляционная модель данных"],
               "сортировка по названию: закреплённая сверху, остальные по алфавиту")
@@ -111,16 +118,21 @@ def run(srv):
         check(page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов", "Введение в SQL", "Реляционная модель данных"],
               "сортировка по предмету: закреплённая сверху, остальные сгруппированы по предмету")
         page.reload()
-        page.wait_for_selector(".lecture")
+        page.wait_for_selector(".section-card")
         check(page.locator("select[aria-label='Сортировка лекций']").input_value() == "subject" and
-              page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов", "Введение в SQL", "Реляционная модель данных"] and
               page.locator(".new-pill").count() == 0,
               "выбранная сортировка сохраняется после перезагрузки, пометки новых повторно не появляются")
+        page.fill("input[type=search]", "Иванова")
+        check(page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов", "Введение в SQL", "Реляционная модель данных"],
+              "после перезагрузки поиск снова показывает лекции в выбранной сортировке")
         page.evaluate("localStorage.setItem('lecture-last-visit', '1')")
         page.reload()
-        page.wait_for_selector(".lecture")
-        check(page.locator(".new-pill").count() == 3 and "новых: 3" in page.locator(".hero-stat").inner_text(),
-              "лекции после прошлого визита помечены новыми и посчитаны в шапке")
+        page.wait_for_selector(".section-card")
+        check(page.locator(".new-pill").count() == 2 and "новых: 3" in page.locator(".hero-stat").inner_text(),
+              "новые лекции посчитаны в шапке и отмечены на карточках предметов")
+        page.fill("input[type=search]", "Иванова")
+        check(page.locator(".lecture .new-pill").count() == 3,
+              "лекции после прошлого визита помечены новыми в результатах поиска")
         page.select_option("select[aria-label='Сортировка лекций']", "date")
         page.screenshot(path=str(SHOTS / "02-list.png"))
 
@@ -130,12 +142,12 @@ def run(srv):
         r = teacher.post("/api/lectures", {"title": "Транзакции и индексы", "subject": "МДК.01.02 Базы данных",
                                             "group_ids": [grp["id"]]})
         new_id = r["lecture"]["id"]
-        page.fill("input[type=search]", "")
+        page.fill("input[type=search]", "Иванова")
         for _ in range(40):  # до 8 секунд (страница сверяет список раз в 2 с); wait_for_function не годится: CSP запрещает eval
             if page.locator(".lecture").count() == 4:
                 break
             time.sleep(0.2)
-        check(page.locator(".lecture").count() == 4, "новая лекция появилась в списке без перезагрузки")
+        check(page.locator(".lecture").count() == 4, "новая лекция появилась в поиске без перезагрузки")
         check(page.locator(".lecture", has_text="Транзакции и индексы").locator(".new-pill").count() == 1 and page.locator(".new-pill").count() == 4,
               "появившаяся при синхронизации лекция помечена новой, прежние пометки в этом сеансе сохранились")
         check("Транзакции и индексы" in page.locator("#toast").inner_text() or page.locator(".lecture h3", has_text="Транзакции").count() == 1,
@@ -145,7 +157,7 @@ def run(srv):
         # лекция для другой группы студента не касается
         teacher.post("/api/lectures", {"title": "Чужая", "subject": "x", "group_ids": [other["id"]]})
         time.sleep(3)
-        page.fill("input[type=search]", "")
+        page.fill("input[type=search]", "Иванова")
         check(page.locator(".lecture").count() == 4, "лекция чужой группы в список не попадает")
         teacher.req("DELETE", "/api/lectures/%d" % new_id)
         for _ in range(40):
@@ -153,6 +165,9 @@ def run(srv):
                 break
             time.sleep(0.2)
         check(page.locator(".lecture").count() == 3, "удалённая лекция исчезла из списка сама")
+        page.fill("input[type=search]", "")
+        check(page.locator(".section-card").count() == 2 and page.locator(".lecture").count() == 0,
+              "после очистки поиска снова видны только предметы")
 
         print("== без сети")
         for _ in range(50):  # сервис-воркер должен успеть установиться и взять страницу под управление
@@ -169,8 +184,8 @@ def run(srv):
               "страница открывается без сети и объясняет, что случилось")
         page.screenshot(path=str(SHOTS / "03-offline.png"))
         ctx.set_offline(False)
-        page.wait_for_selector(".lecture", timeout=15000)
-        check(page.locator(".lecture").count() == 3, "связь вернулась → страница сама загрузила лекции")
+        page.wait_for_selector(".section-card", timeout=15000)
+        check(page.locator(".section-card").count() == 2, "связь вернулась → страница сама загрузила предметы")
         check(page.locator("#netbar").is_hidden(), "полоса «Нет подключения» скрылась")
         # Отдельный случай: сеть есть, но первый запрос не прошёл (сервер ещё поднимается). Экран не должен залипнуть.
         blocked = {"was": False}
@@ -185,8 +200,8 @@ def run(srv):
         page.wait_for_selector(".login-card")
         check("Нет подключения к интернету" in page.locator(".login-card").inner_text(),
               "первый запрос не прошёл → показан экран без сети")
-        page.wait_for_selector(".lecture", timeout=15000)
-        check(page.locator(".lecture").count() == 3, "сеть уже есть → портал сам ушёл с экрана «Нет подключения» без перезагрузки")
+        page.wait_for_selector(".section-card", timeout=15000)
+        check(page.locator(".section-card").count() == 2, "сеть уже есть → портал сам ушёл с экрана «Нет подключения» без перезагрузки")
         page.unroute("**/api/me")
         page.get_by_role("link", name="Профиль").click()
         page.wait_for_selector(".kv")
@@ -201,7 +216,7 @@ def run(srv):
         page.wait_for_selector(".digit")
         page.locator(".digit").first.click()
         page.keyboard.type(grp["code"])
-        page.wait_for_selector(".lecture")
+        page.wait_for_selector(".section-card")
         for url in ("/#/", "/#/profile"):
             page.goto(base + url)
             page.wait_for_timeout(400)
@@ -236,7 +251,7 @@ def run(srv):
             page.wait_for_selector(".digit")
             page.locator(".digit").first.click()
             page.keyboard.type(grp["code"])
-            page.wait_for_selector(".lecture")
+            page.wait_for_selector(".section-card")
             shown = page.locator(".install", has_text="новая версия").count() == 1
             check(shown == expect, "приложение версии %d: баннер обновления %s" % (ver, "показан" if expect else "скрыт"))
             if expect:
@@ -256,7 +271,7 @@ def run(srv):
         page.wait_for_selector(".digit")
         page.locator(".digit").first.click()
         page.keyboard.type(grp["code"])
-        page.wait_for_selector(".lecture")
+        page.wait_for_selector(".section-card")
         check(page.locator(".install", has_text="новая версия").count() == 0, "версия 3 = серверной: баннера нет")
         (app_dir / "version.json").write_text('{"version_code": 4, "version_name": "1.2.1"}', encoding="utf-8")
         try:
@@ -265,7 +280,7 @@ def run(srv):
         except Exception:
             appeared = False
         check(appeared, "новая версия на сервере: баннер появился сам, без перезапуска приложения")
-        check(page.locator(".lecture").count() >= 1, "список лекций при этом на месте")
+        check(page.locator(".section-card").count() >= 1, "экран предметов при этом на месте")
         ctx.close()
 
 
@@ -277,18 +292,19 @@ def run(srv):
         page.wait_for_selector(".digit")
         page.locator(".digit").first.click()
         page.keyboard.type(grp["code"])
-        page.wait_for_selector(".lecture")
+        page.wait_for_selector(".section-card")
         check(page.locator(".tabbar .tab").count() == 3, "у студента 3 вкладки (лекции, книги, профиль)")
         page.get_by_role("link", name="Книги").click()
-        page.wait_for_selector(".book-card")
-        check(page.locator(".book-card").count() == 2, "студент видит 2 готовые книги, черновик скрыт")
-        check(page.locator(".book-card h3").first.inner_text() == "Операционные системы" and page.locator(".pinned-badge").count() == 1,
-              "закреплённая книга показана первой с пометкой «Важно»")
+        page.wait_for_selector(".section-card")
+        check(page.locator(".section-card").count() == 2 and page.locator(".book-card").count() == 0,
+              "студент сначала видит разделы библиотеки, а не общий список книг")
+        check(page.locator(".section-title").all_inner_texts() == ["МДК.02 Системы", "ОП.01 Основы ИБ"] and
+              page.locator(".pinned-pill").count() == 1,
+              "на карточках разделов видны названия и пометка о важной книге")
         check("Черновик" not in page.locator(".content").inner_text(), "черновика без файла в списке нет")
-        check(page.locator(".chip").count() == 3, "кнопки разделов: «Все» и две дисциплины")
         check(page.get_by_role("link", name="Добавить книгу").count() == 0, "студенту кнопки добавления нет")
         page.screenshot(path=str(SHOTS / "07-library.png"))
-        # Временные книги с разными названиями, разделами и датами добавления: проверяем сортировку и ряд разделов.
+        # Временные книги с разными названиями, разделами и датами добавления: проверяем сортировку и разделы.
         temp_books = []
         for title, category in (("Языки программирования", "АА.01 Первый раздел"),
                                 ("Алгоритмы и структуры данных", "ЯЯ.02 Последний раздел"),
@@ -296,9 +312,14 @@ def run(srv):
             temp_books.append(add_book(title=title, category=category, link="https://example.org/sort"))
             time.sleep(1.1)  # дата добавления хранится с точностью до секунды
         for _ in range(40):
-            if page.locator(".book-card").count() == 5:
+            if page.locator(".section-card").count() == 5:
                 break
             time.sleep(0.2)
+        check(page.locator(".section-card").count() == 5 and page.locator(".book-card").count() == 0,
+              "новые разделы появились на экране библиотеки без перезагрузки")
+        page.fill("input[type=search]", "Шаньгин")
+        check(page.locator(".book-card").count() == 5,
+              "поиск с экрана разделов ищет по всем книгам")
         titles = lambda: page.locator(".book-card h3").all_inner_texts()
         check(titles() == ["Операционные системы", "Алгоритмы и структуры данных", "Математический анализ",
                            "Основы информационной безопасности", "Языки программирования"],
@@ -312,34 +333,25 @@ def run(srv):
                            "Основы информационной безопасности", "Алгоритмы и структуры данных"],
               "сортировка книг по разделу: закреплённая сверху, остальные по разделам")
         page.reload()
-        page.wait_for_selector(".book-card")
-        check(page.locator("select[aria-label='Сортировка книг']").input_value() == "category" and
-              titles()[1] == "Языки программирования",
+        page.wait_for_selector(".section-card")
+        check(page.locator("select[aria-label='Сортировка книг']").input_value() == "category",
               "выбранная сортировка книг сохраняется после перезагрузки")
-        page.wait_for_selector(".chips-wrap.can-scroll")
-        check(page.locator(".chips-track").is_visible(), "длинный ряд разделов: видны стрелки и ползунок")
-        prev_btn = page.get_by_role("button", name="Показать предыдущие кнопки")
-        next_btn = page.get_by_role("button", name="Показать следующие кнопки")
-        check(prev_btn.is_disabled() and not next_btn.is_disabled(),
-              "в начале ряда разделов стрелка влево выключена, вправо доступна")
-        next_btn.click()
-        page.wait_for_timeout(600)
-        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0, "стрелка вправо листает ряд разделов")
-        prev_btn.click()
-        page.wait_for_timeout(800)
-        check(page.locator(".chips").evaluate("el => el.scrollLeft") < 2, "стрелка влево возвращает ряд разделов в начало")
-        track = page.locator(".chips-track").bounding_box()
-        page.mouse.click(track["x"] + track["width"] - 4, track["y"] + track["height"] / 2)
-        page.wait_for_timeout(300)
-        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0, "нажатие на ползунок справа листает ряд разделов")
-        page.locator(".chip", has_text="ЯЯ.02").click()
-        page.wait_for_timeout(300)
-        check(page.locator(".book-card").count() == 1 and page.locator(".chips").evaluate("el => el.scrollLeft") > 0,
-              "после выбора раздела ряд кнопок не прыгает в начало")
-        track = page.locator(".chips-track").bounding_box()
-        page.mouse.click(track["x"] + 4, track["y"] + track["height"] / 2)
-        page.wait_for_timeout(700)
-        page.locator(".chip", has_text="Все").click()
+        page.fill("input[type=search]", "Шаньгин")
+        check(titles()[1] == "Языки программирования",
+              "после перезагрузки поиск снова показывает книги в выбранной сортировке")
+        page.fill("input[type=search]", "")
+        check(page.locator(".section-card").count() == 5 and page.locator(".book-card").count() == 0,
+              "после очистки поиска снова видны только разделы библиотеки")
+        page.locator(".section-card", has_text="ЯЯ.02").click()
+        page.wait_for_selector(".book-card")
+        check(page.locator(".book-card").count() == 1 and
+              page.locator(".hero-title").inner_text() == "ЯЯ.02 Последний раздел",
+              "нажатие на раздел открывает только книги этого раздела")
+        page.locator("button[aria-label=Назад]").click()
+        page.wait_for_selector(".section-card")
+        check(page.locator(".section-card").count() == 5,
+              "кнопка «Назад» возвращает к разделам библиотеки")
+        page.fill("input[type=search]", "Шаньгин")
         page.select_option("select[aria-label='Сортировка книг']", "title")
         for b in temp_books:
             teacher.req("DELETE", "/api/books/%d" % b["id"])
@@ -353,9 +365,16 @@ def run(srv):
         page.fill("input[type=search]", "шаньгин")
         check(page.locator(".book-card").count() == 2, "поиск по автору")
         page.fill("input[type=search]", "")
-        page.locator(".chip", has_text="МДК.02").click()
-        check(page.locator(".book-card").count() == 1, "фильтр по дисциплине")
-        page.locator(".chip", has_text="Все").click()
+        page.locator(".section-card", has_text="МДК.02").click()
+        page.wait_for_selector(".book-card")
+        check(page.locator(".book-card").count() == 1 and
+              page.locator(".book-card h3").first.inner_text() == "Операционные системы",
+              "в разделе видны только его книги, черновик студенту скрыт")
+        page.locator("button[aria-label=Назад]").click()
+        page.wait_for_selector(".section-card")
+        page.fill("input[type=search]", "шаньгин")
+        check(page.locator(".book-card").count() == 2,
+              "после возврата к разделам поиск по всем книгам снова работает")
 
         # синхронизация: преподаватель добавляет книгу с другого устройства
         nb = add_book(title="Сети и телекоммуникации", category="МДК.03 Сети", link="https://example.org/net")
@@ -389,7 +408,8 @@ def run(srv):
         check(resp.status == 200 and resp.body().startswith(b"%PDF"), "файл книги открывается у вошедшего студента")
         page.get_by_role("link", name="Назад").click() if page.get_by_role("link", name="Назад").count() else page.locator("button[aria-label=Назад]").click()
         page.wait_for_selector(".book-card")
-        check(page.locator("input[type=search]").input_value() == "", "после возврата список библиотеки на месте")
+        check(page.locator("input[type=search]").input_value() == "шаньгин",
+              "после возврата из книги поиск по библиотеке сохранён")
         link_card = page.locator(".book-card", has_text="Операционные")
         link_card.click()
         page.wait_for_selector(".book-head")
@@ -410,37 +430,51 @@ def run(srv):
         page.wait_for_selector(".digit")
         page.locator(".digit").first.click()
         page.keyboard.type(grp["code"])
+        page.wait_for_selector(".section-card")
+        page.locator(".section-card", has_text="Основы алгоритмизации").click()
         page.wait_for_selector(".lecture")
         lecture_fav = page.locator(".material-card", has_text="Сложность алгоритмов").locator(".favorite-btn")
         lecture_fav.click()
-        check(lecture_fav.get_attribute("aria-pressed") == "true" and page.locator(".lecture").count() == 3,
+        check(lecture_fav.get_attribute("aria-pressed") == "true" and page.locator(".lecture").count() == 1,
               "звёздочка добавляет лекцию в избранное и не открывает карточку")
         page.locator(".quick-seg button", has_text="Избранное").click()
         check(page.locator(".lecture h3").all_inner_texts() == ["Сложность алгоритмов"],
-              "фильтр «Избранное» показывает только отмеченную лекцию")
+              "внутри предмета «Избранное» показывает только отмеченную лекцию этого предмета")
         page.locator(".quick-seg button", has_text="Все").click()
+        page.locator("button[aria-label=Назад]").click()
+        page.wait_for_selector(".section-card")
+        page.locator(".section-card", has_text="МДК.01.02").click()
+        page.wait_for_selector(".lecture")
+        check(page.locator(".lecture").count() == 2,
+              "в предмете видны только его лекции")
         page.locator(".lecture h3", has_text="Введение в SQL").click()
         page.wait_for_selector(".favorite-btn.with-text")
         page.go_back()
         page.wait_for_selector(".lecture")
         page.locator(".quick-seg button", has_text="Недавние").click()
         check(page.locator(".lecture h3").all_inner_texts() == ["Введение в SQL"],
-              "открытая лекция появляется в «Недавних»")
+              "открытая лекция появляется в «Недавних» своего предмета")
         page.locator(".quick-seg button", has_text="Все").click()
         page.get_by_role("link", name="Книги").click()
+        page.wait_for_selector(".section-card")
+        page.locator(".section-card", has_text="МДК.02").click()
         page.wait_for_selector(".book-card")
         page.locator(".material-card", has_text="Операционные системы").locator(".favorite-btn").click()
         page.locator(".quick-seg button", has_text="Избранное").click()
         check(page.locator(".book-card h3").all_inner_texts() == ["Операционные системы"],
-              "фильтр «Избранное» показывает только отмеченную книгу")
+              "внутри раздела «Избранное» показывает только отмеченную книгу этого раздела")
         page.locator(".quick-seg button", has_text="Все").click()
+        page.locator("button[aria-label=Назад]").click()
+        page.wait_for_selector(".section-card")
+        page.locator(".section-card", has_text="ОП.01").click()
+        page.wait_for_selector(".book-card")
         page.locator(".book-card h3", has_text="Основы информационной безопасности").click()
         page.wait_for_selector(".book-head")
         page.go_back()
         page.wait_for_selector(".book-card")
         page.locator(".quick-seg button", has_text="Недавние").click()
         check(page.locator(".book-card h3").all_inner_texts() == ["Основы информационной безопасности"],
-              "открытая книга появляется в «Недавних»")
+              "открытая книга появляется в «Недавних» своего раздела")
         page.get_by_role("link", name="Профиль").click()
         page.wait_for_selector("a[href='#/saved']")
         saved_card_text = page.locator("a[href='#/saved']").inner_text()
@@ -485,6 +519,8 @@ def run(srv):
         check(hero["color"] == "rgb(23, 32, 58)" and "rgb(255, 255, 255)" in hero["bg"] and
               hero["sub"] == "rgb(92, 105, 134)",
               "светлая тема: заголовок и подзаголовок героя читаются на светлом фоне")
+        page.locator(".section-card", has_text="Основы алгоритмизации").click()
+        page.wait_for_selector(".lecture")
         check(page.locator(".hero-title").evaluate("e => getComputedStyle(e).fontSize") == "40px" and
               page.locator(".lecture h3").first.evaluate("e => getComputedStyle(e).fontSize") == "22.5px" and
               page.locator(".lecture .meta").first.evaluate("e => getComputedStyle(e).fontSize") == "17.5px" and
@@ -533,6 +569,8 @@ def run(srv):
         page = ctx.new_page()
         watch(page)
         page.goto(base + "/#/library")
+        page.wait_for_selector(".section-card")
+        page.fill("input[type=search]", "Шаньгин")
         page.wait_for_selector(".book-card")
         check(page.locator(".book-card .badge.off", has_text="нет файла").count() == 0, "у готовых книг нет пометки «нет файла»")
         page.get_by_role("link", name="Добавить книгу").click()
@@ -570,7 +608,7 @@ def run(srv):
         page = ctx.new_page()
         watch(page)
         page.goto(base + "/#/library")
-        page.wait_for_selector(".book-card")
+        page.wait_for_selector(".section-card")
         page.get_by_role("link", name="Загрузить несколько").click()
         page.wait_for_selector(".import-row, input[type=file]", state="attached")
         page.locator("input[type=file]").set_input_files([
@@ -614,7 +652,7 @@ def run(srv):
         page = ctx.new_page()
         watch(page)
         page.goto(base + "/#/library")
-        page.wait_for_selector(".book-card")
+        page.wait_for_selector(".section-card")
         tabs = page.locator(".tabbar .tab")
         check(tabs.count() == 5, "у администратора 5 вкладок")
         clipped = [tabs.nth(i).inner_text() for i in range(tabs.count())
@@ -728,8 +766,11 @@ def run(srv):
             check(page.evaluate("window.__xss === undefined"), "%s: вредный код из полей книги не выполнился" % url)
             check(page.locator("img[src=x], .content script, .content svg[onload], .content b").count() == 0, "%s: разметка из полей не попала в страницу" % url)
         page.goto(base + "/#/library")
+        page.wait_for_selector(".section-card")
+        check("<b>жирный</b>" in page.locator(".content").inner_text(), "вредное название раздела показано как обычный текст")
+        page.fill("input[type=search]", "<img")
         page.wait_for_selector(".book-card")
-        check("<img src=x" in page.locator(".content").inner_text(), "вредное название показано как обычный текст")
+        check("<img src=x" in page.locator(".content").inner_text(), "вредное название книги показано как обычный текст")
         ctx.close()
 
         print("== преподаватель")
@@ -742,8 +783,9 @@ def run(srv):
         page.locator(".key-input").click()
         page.keyboard.type(tr["key"])
         page.get_by_role("button", name="Войти").click()
-        page.wait_for_selector(".lecture")
-        check(page.locator(".tabbar .tab").count() == 4, "у преподавателя 4 вкладки (лекции, книги, добавить, профиль)")
+        page.wait_for_selector(".section-card")
+        check(page.locator(".tabbar .tab").count() == 4 and page.locator(".section-card").count() == 3,
+              "у преподавателя 4 вкладки, а его лекции сначала показаны по предметам")
         page.screenshot(path=str(SHOTS / "06-teacher.png"))
         page.get_by_role("link", name="Добавить", exact=True).click()
         page.wait_for_selector(".pin-toggle")
@@ -803,67 +845,57 @@ def run(srv):
         teacher.req("DELETE", "/api/trash/lectures/%d" % trash_lecture["id"])
         ctx.close()
 
-        print("== ряд предметов на компьютере")
+        print("== предметы на компьютере")
         for i in range(8):
             r = teacher.post("/api/lectures", {"title": "Дополнительная лекция %d" % (i + 1),
                                                "subject": "МДК.9%d.0%d Очень длинное название предмета %d" % (i, i, i + 1),
                                                "group_ids": [grp["id"]]})
             assert r.status == 201, r.data
+        r = teacher.post("/api/lectures", {"title": "Лекция со знаками в предмете",
+                                           "subject": "МДК/01 #тест 100%",
+                                           "group_ids": [grp["id"]]})
+        assert r.status == 201, r.data
         ctx = browser.new_context(viewport={"width": 1280, "height": 800})
         ctx.add_cookies([{"name": "sid", "value": teacher.cookie, "url": base}])
         page = ctx.new_page()
         watch(page)
         page.goto(base + "/#/")
+        page.wait_for_selector(".section-card")
+        check(page.locator(".section-card").count() == 12 and page.locator(".lecture").count() == 0 and
+              page.evaluate("document.documentElement.scrollWidth") <= 1280,
+              "на компьютере все предметы показаны карточками без общего списка лекций")
+        check(page.locator(".section-grid").evaluate(
+                  "el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == 2,
+              "на широком экране карточки предметов стоят в две колонки")
+        page.screenshot(path=str(SHOTS / "13-subjects.png"))
+        page.locator(".section-card", has_text="Очень длинное название предмета 8").click()
         page.wait_for_selector(".lecture")
-        page.wait_for_selector(".chips-wrap.can-scroll")
-        check(page.locator(".chips-track").is_visible(), "на компьютере длинный ряд предметов: виден ползунок")
-        prev_btn = page.get_by_role("button", name="Показать предыдущие кнопки")
-        next_btn = page.get_by_role("button", name="Показать следующие кнопки")
-        check(prev_btn.is_disabled() and not next_btn.is_disabled(),
-              "в начале ряда предметов стрелка влево выключена, вправо доступна")
-        next_btn.click()
-        page.wait_for_timeout(600)
-        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0, "стрелка вправо листает ряд предметов")
-        page.screenshot(path=str(SHOTS / "13-subjects-scroll.png"))
-        prev_btn.click()
-        page.wait_for_timeout(800)
-        check(page.locator(".chips").evaluate("el => el.scrollLeft") < 2, "стрелка влево возвращает ряд предметов в начало")
-        track = page.locator(".chips-track").bounding_box()
-        page.mouse.click(track["x"] + track["width"] - 4, track["y"] + track["height"] / 2)
-        page.wait_for_timeout(90)
-        mid = page.locator(".chips").evaluate("el => el.scrollLeft")
-        page.wait_for_timeout(700)
-        final = page.locator(".chips").evaluate("el => el.scrollLeft")
-        check(0 < mid < final, "нажатие на ползунок справа плавно листает ряд предметов, а не прыгает")
-        page.locator(".chip").last.click()
-        page.wait_for_timeout(300)
-        check(page.locator(".lecture").count() == 1 and page.locator(".chips").evaluate("el => el.scrollLeft") > 0,
-              "после выбора предмета ряд кнопок не прыгает в начало")
-        track = page.locator(".chips-track").bounding_box()
-        page.mouse.click(track["x"] + 4, track["y"] + track["height"] / 2)
-        page.wait_for_timeout(700)
-        page.locator(".chip", has_text="Все").click()
-        check(page.locator(".lecture").count() == 12, "кнопка «Все» снова показывает все лекции преподавателя")
-        chips_box = page.locator(".chips").bounding_box()
-        page.mouse.move(chips_box["x"] + 300, chips_box["y"] + chips_box["height"] / 2)
-        page.mouse.down()
-        page.mouse.move(chips_box["x"] + 140, chips_box["y"] + chips_box["height"] / 2, steps=10)
-        page.mouse.up()
-        page.wait_for_timeout(300)
-        check(page.locator(".chips").evaluate("el => el.scrollLeft") > 0 and
-              page.locator(".chip.active").inner_text() == "Все" and page.locator(".lecture").count() == 12,
-              "перетаскивание мышью листает ряд предметов и не нажимает кнопку под курсором")
-        track = page.locator(".chips-track").bounding_box()
-        page.mouse.click(track["x"] + 4, track["y"] + track["height"] / 2)
-        page.wait_for_timeout(700)
-        chips_box = page.locator(".chips").bounding_box()
-        page.mouse.move(chips_box["x"] + chips_box["width"] / 2, chips_box["y"] + chips_box["height"] / 2)
-        page.mouse.wheel(0, 700)
-        page.wait_for_timeout(90)
-        mid = page.locator(".chips").evaluate("el => el.scrollLeft")
-        page.wait_for_timeout(700)
-        final = page.locator(".chips").evaluate("el => el.scrollLeft")
-        check(0 < mid < final, "колесо мыши плавно листает ряд предметов, а не прыгает")
+        check(page.locator(".lecture").count() == 1 and
+              "Очень длинное название предмета 8" in page.locator(".hero-title").inner_text(),
+              "длинный предмет открывается отдельным экраном только со своей лекцией")
+        page.locator("button[aria-label=Назад]").click()
+        page.wait_for_selector(".section-card")
+        check(page.locator(".section-card").count() == 12,
+              "кнопка «Назад» возвращает к предметам на компьютере")
+        page.fill("input[type=search]", "Дополнительная лекция")
+        check(page.locator(".lecture").count() == 8,
+              "поиск на компьютере ищет лекции сразу по всем предметам")
+        page.fill("input[type=search]", "")
+        check(page.locator(".section-card").count() == 12 and page.locator(".lecture").count() == 0,
+              "после очистки поиска снова видны только предметы")
+        page.locator(".section-card", has_text="МДК/01 #тест 100%").click()
+        page.wait_for_selector(".lecture")
+        check(page.locator(".lecture").count() == 1 and "%2F" in page.url and "%23" in page.url and "%25" in page.url,
+              "предмет со слэшем, решёткой и процентом безопасно записан в адресе")
+        page.reload()
+        page.wait_for_selector(".lecture")
+        check(page.locator(".lecture").count() == 1 and
+              page.locator(".hero-title").inner_text() == "МДК/01 #тест 100%",
+              "прямая ссылка на предмет со знаками работает после перезагрузки")
+        page.locator("button[aria-label=Назад]").click()
+        page.wait_for_selector(".section-card")
+        check(page.locator(".section-card").count() == 12,
+              "из предмета со знаками можно вернуться к списку предметов")
         ctx.close()
 
         check(not errors, "в консоли браузера нет ошибок и нарушений CSP: %s" % errors)
