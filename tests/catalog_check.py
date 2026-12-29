@@ -57,10 +57,14 @@ def check(srv):
             assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'),w
             if w==390: snap('mobile')
         p.set_viewport_size({'width':390,'height':844})
+        heading=p.locator('.catalog-title')
+        initial_height=heading.bounding_box()['height']
         search=p.locator('input[type=search]')
         search.fill('иванова   SQL конспект')
         assert p.locator('.lecture').count()==1
         assert p.locator('.hero-title').inner_text() == 'Поиск лекций'
+        assert heading.bounding_box()['height'] < initial_height
+        assert heading.evaluate("e => getComputedStyle(e, '::after').display") == 'none'
         assert p.locator('.hero-stat').inner_text() == 'По запросу «иванова SQL конспект» найдена 1 лекция'
         assert p.locator('.lecture .tag').inner_text() == 'Базы данных'
         assert p.locator('.quick-seg button').first.inner_text().strip() == 'Все'
@@ -69,6 +73,7 @@ def check(srv):
         assert p.locator('.lecture').count()==1
         search.fill('')
         assert p.locator('.lecture').count()==5
+        assert heading.bounding_box()['height'] == initial_height
         snap('filter')
         p.locator('.clear-all').click()
         assert p.locator('.section-card').count()==3

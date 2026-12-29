@@ -488,6 +488,11 @@ def run(srv):
               "открытая книга появляется в «Недавних» своего раздела")
         page.get_by_role("link", name="Профиль").click()
         page.wait_for_selector("a[href='#/saved']")
+        check(page.locator("a[href='#/saved']").evaluate("""card => {
+            const arrow = card.lastElementChild.getBoundingClientRect();
+            const text = card.querySelector('.grow').getBoundingClientRect();
+            return arrow.left >= text.right && arrow.top < text.bottom && arrow.bottom > text.top;
+        }"""), "в профиле стрелка перехода к избранному находится справа от текста")
         saved_card_text = page.locator("a[href='#/saved']").inner_text()
         check("В избранном: 2" in saved_card_text and "недавних: 2" in saved_card_text,
               "в профиле посчитаны избранные и недавние материалы")
@@ -524,11 +529,12 @@ def run(srv):
         hero = page.evaluate("""() => {
             const hero = document.querySelector('.hero'); const title = document.querySelector('.hero-title');
             const sub = document.querySelector('.hero-sub');
-            return {bg: getComputedStyle(hero).backgroundImage, color: getComputedStyle(title).color,
+            return {bg: getComputedStyle(hero).backgroundColor, image: getComputedStyle(hero).backgroundImage,
+                    color: getComputedStyle(title).color,
                     sub: getComputedStyle(sub).color};
         }""")
-        check(hero["color"] == "rgb(23, 32, 58)" and "rgb(255, 255, 255)" in hero["bg"] and
-              hero["sub"] == "rgb(92, 105, 134)",
+        check(hero["color"] == "rgb(23, 32, 51)" and hero["bg"] == "rgb(255, 255, 255)" and
+              hero["image"] == "none" and hero["sub"] == "rgb(82, 96, 120)",
               "светлая тема: заголовок и подзаголовок героя читаются на светлом фоне")
         page.locator(".section-card", has_text="Основы алгоритмизации").click()
         page.wait_for_selector(".lecture")
@@ -544,7 +550,7 @@ def run(srv):
             const s = getComputedStyle(document.getElementById('toast'));
             return [s.backgroundColor, s.color];
         }""")
-        check(toast_colors == ["rgb(255, 255, 255)", "rgb(23, 32, 58)"],
+        check(toast_colors == ["rgb(255, 255, 255)", "rgb(23, 32, 51)"],
               "светлая тема: всплывающее уведомление не сливается с фоном")
         ctx.close()
 
@@ -586,6 +592,9 @@ def run(srv):
         check(page.locator(".book-card .badge.off", has_text="нет файла").count() == 0, "у готовых книг нет пометки «нет файла»")
         page.get_by_role("link", name="Добавить книгу").click()
         page.wait_for_selector("form input[type=text]")
+        check(page.locator("form :required").count() == 2 and
+              page.locator("form :required").evaluate_all("fields => fields.every(f => f.labels.length === 1)"),
+              "у обязательных полей книги есть связанные подписи")
         page.screenshot(path=str(SHOTS / "09-book-form.png"))
         pin = page.locator(".pin-toggle input[type=checkbox]")
         check(page.locator(".pin-toggle").count() == 1 and not pin.is_checked(),
@@ -801,6 +810,9 @@ def run(srv):
         page.get_by_role("link", name="Добавить", exact=True).click()
         page.wait_for_selector(".pin-toggle")
         pin = page.locator(".pin-toggle input[type=checkbox]")
+        check(page.locator("#lecture-title:required, #lecture-subject:required").count() == 2 and
+              page.locator(".field.required[role=group]").count() == 1,
+              "в форме лекции отмечены название, предмет и выбор групп")
         check(not pin.is_checked(), "в форме новой лекции закрепление выключено")
         page.locator(".pin-toggle").click()
         check(pin.is_checked(), "переключатель закрепления лекции включается нажатием на карточку")
