@@ -195,7 +195,7 @@ const ICONS = {
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   chart: '<path d="M3 21h18"/><path d="M6 21V11M11 21V5M16 21v-8M21 21V8"/>',
   sort: '<path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/>',
-  pin: '<path d="M12 17v5"/><path d="M9 3h6l1 7 3 3H5l3-3z"/>',
+  pin: '<path fill="currentColor" stroke="none" d="M5 4a2 2 0 012-2h10a2 2 0 012 2v18l-7-4.5L5 22z"/>',
   star: '<path d="M12 3l2.7 5.5 6 .9-4.3 4.2 1 6-5.4-2.8L6.6 19.6l1-6L3.3 9.4l6-.9z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
@@ -210,7 +210,7 @@ function icon(name) {
   return s;
 }
 
-// Закрепление выглядит одинаково везде: булавка в плашке и переключатель в форме.
+// Закладка обозначает закрепление преподавателем, звезда — личное избранное.
 function pinnedPill(label) {
   return h('span', { class: 'pill pinned-pill' }, icon('pin'), label || 'Важно');
 }
@@ -252,7 +252,7 @@ function favoriteButton(type, item, subtitle, onChange, withText) {
 
 function quickViewSwitch(label, current, counts, onChange, allLabel) {
   const buttons = new Map();
-  const options = [['all', 'list', allLabel || 'Все'], ['favorites', 'star', 'Избранное'], ['recent', 'clock', 'Недавние']];
+  const options = [['all', 'list', allLabel], ['favorites', 'star', 'Избранное'], ['recent', 'clock', 'Недавние']];
   const node = h('div', { class: 'seg quick-seg', role: 'group', 'aria-label': label },
     options.map(([value, ic, text]) => {
       const btn = h('button', {
@@ -269,7 +269,7 @@ function quickViewSwitch(label, current, counts, onChange, allLabel) {
       const count = btn.querySelector('.quick-count');
       const n = Number(nextCounts[value]) || 0;
       count.textContent = String(n);
-      count.hidden = !n || searching;
+      count.hidden = value === 'all' || !n || searching;
       if (value === 'all') btn.querySelector('.quick-label').textContent = searching ? 'Все' : allLabel;
     });
   }
@@ -777,40 +777,31 @@ function matchesFormat(item, format) {
   return item.file && item.file.ext.toLowerCase() === format;
 }
 
-function catalogHeading(kind, catalog, section, forms) {
-  const subject = kind === 'lecture' && !!section;
-  const searchTitle = kind === 'lecture' ? 'Поиск лекций' : 'Поиск книг';
-  // Код отделяем только для отображения. Имя в адресе и фильтрах остаётся полным.
-  const parts = subject && section.match(/^([А-ЯЁ]{2,6}\.\d{1,3}(?:\.\d{1,3})*)\s+(.+)$/u);
-  const name = parts ? parts[2] : section;
-  const back = subject ? h('a', { class: 'subjects-link', href: '#/',
-    onclick: () => Object.assign(filters.lecture.root, { q: '', format: '', view: 'all' })
-  }, icon('back'), 'Все предметы') : null;
-  const kicker = h('div', { class: 'hero-kicker', hidden: !section || subject }, catalog);
-  const title = h('h1', { class: 'hero-title' });
-  const stat = h('span', { class: 'hero-stat', role: 'status' });
-  const node = h('div', { class: subject ? 'subject-heading' : 'hero catalog-title' },
-    back, kicker, title, h('div', { class: 'hero-sub' }, stat));
-  function update(query, found, overview) {
-    node.classList.toggle('compact', !subject && Boolean(query || section));
-    title.textContent = query ? searchTitle : name || catalog;
-    kicker.textContent = query && section ? section : catalog;
-    if (node.isConnected) document.title = title.textContent + ' — ' + cfg.title;
-    if (!query) {
-      stat.textContent = parts ? parts[1] + ' · ' + overview : overview;
-      return;
-    }
-    const verb = plural(found, 'найдена', 'найдено', 'найдено');
-    const result = 'По запросу «' + query + '» ' + verb + ' ' + found + ' ' + plural(found, ...forms);
-    stat.textContent = subject ? section + ' · ' + result : result;
+// Код дисциплины остаётся частью адреса, поиска и ключа группировки.
+function sectionName(section) {
+  const match = section.match(/^([А-ЯЁ]{2,6}\.\d{1,3}(?:\.\d{1,3})*)\s+(.+)$/u);
+  return match ? { code: match[1], name: match[2] } : { code: '', name: section };
+}
+
+// Поиск меняет список и его подпись, но не контекст и высоту шапки.
+function catalogHeading(kind, catalog, section) {
+  const lecture = kind === 'lecture';
+  const { code, name } = sectionName(section || catalog);
+  const back = section ? h('a', { class: 'subjects-link', href: lecture ? '#/' : '#/library',
+    onclick: () => Object.assign(filters[kind].root, { q: '', format: '', view: 'all' })
+  }, icon('back'), lecture ? 'Все предметы' : 'Все разделы') : null;
+  const stat = h('span', { class: 'hero-stat' });
+  const node = h('div', { class: section ? 'subject-heading' : 'hero catalog-title' },
+    back, h('h1', { class: 'hero-title' }, name), h('div', { class: 'hero-sub' }, stat));
+  function update(overview) {
+    stat.textContent = code ? code + ' · ' + overview : overview;
   }
   return { node, update };
 }
 
-// Панель каталога: поиск, тип материала и сортировка. Предмет или раздел
-// сюда больше не входит — это отдельный экран, а не фильтр общего списка.
-function catalogTools(kind, quick, search, sort, state, paint, selected) {
+function catalogTools(kind, heading, quick, search, sort, state, paint) {
   const lecture = kind === 'lecture';
+  const forms = lecture ? ['лекция', 'лекции', 'лекций'] : ['книга', 'книги', 'книг'];
   const formats = lecture
     ? [['video', 'Видео'], ['pdf', 'PDF'], ['files', 'С файлами']]
     : [['pdf', 'PDF'], ['epub', 'EPUB'], ['djvu', 'DjVu'], ['link', 'По ссылке']];
@@ -828,30 +819,33 @@ function catalogTools(kind, quick, search, sort, state, paint, selected) {
     } }, icon('filter'), h('span', null, 'Фильтры'));
   const panel = h('div', { class: 'filter-panel', id: 'catalog-options', hidden: !expanded },
     h('label', { class: 'field' }, 'Тип материала', type));
-  const result = h('span', { role: 'status' });
+  const result = h('span', { class: 'result-count', role: 'status', 'aria-atomic': 'true' });
   const reset = h('button', { class: 'clear-all', type: 'button', onclick: () => {
     state.q = state.format = search.value = '';
     state.view = 'all';
     paint();
     search.focus({ preventScroll: true });
   } }, icon('x'), 'Сбросить');
-  const summary = h('div', { class: 'filter-summary', hidden: true }, result, reset);
   const order = h('label', { class: 'sort-wrap' }, icon('sort'), sort);
   const row = h('div', { class: 'search-row' },
-    h('label', { class: 'search-box' }, icon('search'), search), toggle, order);
-  const node = h('div', { class: 'catalog-tools' }, quick, row, panel, summary);
-  function update(total, found, showSort) {
+    h('label', { class: 'search-box' }, icon('search'), search), toggle);
+  const header = h('div', { class: 'catalog-header' }, heading, row);
+  const summary = h('div', { class: 'filter-summary' }, result, reset, order);
+  const node = h('div', { class: 'catalog-tools' }, panel, quick, summary);
+
+  function update(found, browsingSections) {
+    const filtered = !!(state.q.trim() || state.format);
     type.value = state.format;
-    // В избранном и недавних действует порядок сохранения или просмотра,
-    // а на экране разделов сортировать материалы ещё нечего.
-    order.hidden = !showSort || state.view !== 'all';
-    toggle.classList.toggle('selected', !!type.value);
-    const searching = !!state.q.trim();
-    summary.hidden = !searching && !type.value;
-    result.textContent = [!searching && ('Найдено ' + found + ' из ' + total), !searching && selected,
-      type.value && type.selectedOptions[0].textContent].filter(Boolean).join(' · ');
+    toggle.classList.toggle('selected', !!state.format);
+    // В избранном и недавних сохраняем порядок добавления или просмотра.
+    order.hidden = browsingSections || state.view !== 'all';
+    reset.hidden = !filtered;
+    summary.hidden = !filtered && order.hidden;
+    result.hidden = !filtered;
+    result.textContent = filtered ? [found + ' ' + plural(found, ...forms),
+      state.format && type.selectedOptions[0].textContent].filter(Boolean).join(' · ') : '';
   }
-  return { node, update };
+  return { header, node, update };
 }
 
 // Предмет и раздел живут прямо в адресе: работают «Назад», обновление страницы
@@ -876,15 +870,16 @@ function catalogSections(items, field) {
 }
 
 function sectionCard(kind, name, detail, badges) {
-  return h('a', { class: 'card section-card', href: sectionHref(kind, name),
+  const { code, name: title } = sectionName(name);
+  return h('a', { class: 'section-card', href: sectionHref(kind, name),
     // Вход в раздел с корневого экрана — с чистого листа; возврат кнопкой
     // «Назад» из материала поиск внутри раздела, наоборот, сохраняет.
     onclick: () => Object.assign(filters[kind].section,
       { q: '', format: '', view: 'all', name }) },
-    h('span', { class: 'section-ico' }, icon(kind === 'lecture' ? 'cap' : 'book')),
     h('div', { class: 'grow' },
-      h('h2', { class: 'section-title' }, name),
+      h('h2', { class: 'section-title' }, title),
       h('div', { class: 'section-details' },
+        code ? h('span', { class: 'section-code' }, code) : null,
         h('div', { class: 'section-meta' }, detail),
         badges && badges.some(Boolean) ? h('div', { class: 'badges section-badges' }, badges) : null)),
     h('span', { class: 'section-arrow', 'aria-hidden': 'true' }, icon('next')));
@@ -935,9 +930,9 @@ async function viewLectures(params) {
   calcSubjects();
 
   const list = h('div', { class: 'stack section-grid' });
-  const hero = catalogHeading('lecture', me.role === 'teacher' ? 'Мои лекции' : 'Лекции', selected, ['лекция', 'лекции', 'лекций']);
+  const hero = catalogHeading('lecture', me.role === 'teacher' ? 'Мои лекции' : 'Лекции', selected);
   const quickSwitch = quickViewSwitch('Показывать лекции', state.view,
-    { all: selected ? lectures.filter(l => l.subject === selected).length : subjects.length, favorites: 0, recent: 0 },
+    { favorites: 0, recent: 0 },
     value => { state.view = value; paint(); }, selected ? 'Все' : 'Предметы');
   const adders = selected && isStaff() ? h('div', { class: 'row wrap' },
     h('a', { class: 'btn btn-sm btn-primary', href: '#/new',
@@ -949,11 +944,10 @@ async function viewLectures(params) {
     const favorites = localItemMap(favoriteItems(), 'lecture');
     const recent = localItemMap(recentItems(), 'lecture');
     const counts = {
-      all: selected ? sectionItems.length : subjects.length,
       favorites: sectionItems.filter(l => favorites.has(l.id)).length,
       recent: sectionItems.filter(l => recent.has(l.id)).length,
     };
-    quickSwitch.update(state.view, counts, !!q);
+    quickSwitch.update(state.view, counts, !!(q || state.format));
     // Корневой экран — только предметы. Лекции всех предметов показываем,
     // когда человек сам ищет, открыл избранное/недавние или выбрал тип материала.
     const browsingSections = !selected && state.view === 'all' && !q && !state.format;
@@ -977,7 +971,7 @@ async function viewLectures(params) {
           : b.created_at - a.created_at));
     }
     const newCount = sectionItems.filter(l => newLectureIds.has(l.id)).length;
-    hero.update(state.q.trim(), shown.length, selected
+    hero.update(selected
       ? (sectionItems.length
         ? sectionItems.length + ' ' + plural(sectionItems.length, 'лекция', 'лекции', 'лекций') + (newCount ? ' · новых: ' + newCount : '')
         : 'В этом предмете пока нет лекций')
@@ -986,7 +980,7 @@ async function viewLectures(params) {
           ' · ' + subjects.length + ' ' + plural(subjects.length, 'предмет', 'предмета', 'предметов') +
           (newCount ? ' · новых: ' + newCount : '')
         : 'Нет лекций');
-    tools.update(sectionItems.length, browsingSections ? subjects.length : shown.length, !browsingSections);
+    tools.update(shown.length, browsingSections);
     if (browsingSections) {
       list.className = 'stack section-grid';
       if (!lectures.length) {
@@ -1026,8 +1020,7 @@ async function viewLectures(params) {
             : sectionItems.length ? 'Ничего не найдено'
               : (isStaff() ? 'Лекций пока нет' : 'Пока нет лекций для вашей группы')),
         sectionMissing ? h('div', { class: 'stack' },
-          'Возможно, предмет переименовали или все лекции из него удалили.',
-          h('a', { class: 'btn', href: '#/' }, icon('list'), 'Все предметы'))
+          'Возможно, предмет переименовали или все лекции из него удалили.')
           : localEmpty ? h('div', { class: 'stack' },
             state.view === 'favorites'
               ? 'Нажмите звёздочку на карточке лекции, и она появится здесь.'
@@ -1044,17 +1037,16 @@ async function viewLectures(params) {
       const fav = localItemMap(favoriteItems(), 'lecture');
       const rec = localItemMap(recentItems(), 'lecture');
       quickSwitch.update(state.view, {
-        all: selected ? sectionItems.length : subjects.length,
         favorites: sectionItems.filter(l => fav.has(l.id)).length,
         recent: sectionItems.filter(l => rec.has(l.id)).length,
-      }, !!q);
+      }, !!(q || state.format));
     };
     fill(list, shown.map(l => lectureCard(l, newLectureIds.has(l.id), onFavoriteChange, !selected)));
   }
 
   const search = h('input', {
     class: 'input search', type: 'search',
-    placeholder: selected ? 'Поиск в предмете' : 'Поиск по всем лекциям', value: state.q,
+    placeholder: selected ? 'Поиск в предмете' : 'Поиск по лекциям', value: state.q,
     'aria-label': 'Поиск', oninput: e => { state.q = e.target.value; paint(); },
   });
   const sortSelect = h('select', {
@@ -1064,7 +1056,7 @@ async function viewLectures(params) {
     h('option', { value: 'date', selected: lectureSort === 'date' }, 'По дате'),
     h('option', { value: 'title', selected: lectureSort === 'title' }, 'По названию'),
     selected ? null : h('option', { value: 'subject', selected: lectureSort === 'subject' }, 'По предмету'));
-  const tools = catalogTools('lecture', quickSwitch.node, search, sortSelect, state, paint, selected);
+  const tools = catalogTools('lecture', hero.node, quickSwitch.node, search, sortSelect, state, paint);
   paint();
 
   // Вызывается, когда сервер сообщил, что список изменился: обновляем на месте, поиск и фильтр остаются
@@ -1084,21 +1076,23 @@ async function viewLectures(params) {
   const noticeSlot = h('div', { class: 'notice-slot' });
   fill(noticeSlot, updateNotice());
   reload.refreshNotice = () => fill(noticeSlot, updateNotice());
-  return Object.assign([hero.node, noticeSlot, adders, tools.node, list], { reload });
+  return Object.assign([tools.header, noticeSlot, adders, tools.node, list], { reload });
 }
 
 // ------------------------------------------------------------------ лекция
 function fileRow(f, onDelete) {
   const ico = f.kind === 'video' ? 'play' : 'file';
-  return h('div', { class: 'file-row' },
+  return h('div', { class: onDelete ? 'file-row' : 'file-row attachment' },
     h('div', { class: 'file-ico' }, icon(ico)),
     h('div', { class: 'file-info' },
       h('div', { class: 'file-name' }, f.name),
       h('div', { class: 'file-size' }, fmtSize(f.size))),
     h('div', { class: 'file-actions' },
       onDelete ? h('button', { type: 'button', class: 'btn btn-sm btn-icon btn-danger', 'aria-label': 'Удалить файл', onclick: onDelete }, icon('trash')) : [
-        f.inline ? h('a', { class: 'btn btn-sm btn-icon', href: '/files/' + f.id, target: '_blank', rel: 'noopener', 'aria-label': 'Открыть' }, icon('external')) : null,
-        h('a', { class: 'btn btn-sm btn-icon', href: '/files/' + f.id + '?download=1', 'aria-label': 'Скачать' }, icon('download'))]));
+        f.inline ? h('a', { class: 'btn btn-sm btn-primary', href: '/files/' + f.id, target: '_blank', rel: 'noopener' },
+          icon('external'), 'Открыть') : null,
+        h('a', { class: 'btn btn-sm' + (f.inline ? '' : ' btn-primary'), href: '/files/' + f.id + '?download=1' },
+          icon('download'), 'Скачать')]));
 }
 
 async function viewLecture([id]) {
@@ -1152,6 +1146,43 @@ async function viewLecture([id]) {
   return nodes;
 }
 
+// У формы одна активная ошибка. Перемещаем только сообщение, чтобы не терять
+// выделение групп, заполненные значения и файлы из локальной очереди.
+function formFeedback() {
+  const message = h('div', { class: 'error', id: 'form-error', role: 'alert', hidden: true });
+  const slot = h('div', { hidden: true }, message);
+  let invalid = null;
+  function clear() {
+    if (invalid) {
+      invalid.removeAttribute('aria-invalid');
+      invalid.removeAttribute('aria-describedby');
+      invalid.removeEventListener('input', clear);
+      invalid = null;
+    }
+    message.hidden = slot.hidden = true;
+    slot.append(message);
+  }
+  function show(text, field) {
+    clear();
+    message.textContent = text;
+    if (field) {
+      invalid = field;
+      field.setAttribute('aria-invalid', 'true');
+      field.setAttribute('aria-describedby', message.id);
+      field.addEventListener('input', clear);
+      const container = field.closest('.field, .import-row');
+      container.append(message);
+      message.hidden = false;
+      field.focus({ preventScroll: true });
+      container.scrollIntoView({ block: 'center' });
+    } else {
+      message.hidden = slot.hidden = false;
+      message.scrollIntoView({ block: 'center' });
+    }
+  }
+  return { slot, show, clear };
+}
+
 // ------------------------------------------------------------------ форма лекции
 function uploadFile(lid, file, onProgress) { return uploadTo('/api/lectures/' + lid + '/files', file, onProgress); }
 
@@ -1186,8 +1217,7 @@ async function viewForm(params) {
   const subjects = [...new Set(listRes.lectures.map(l => l.subject))];
   const selected = new Set(lec ? lec.groups.map(g => g.id) : []);
   const pending = [];
-  const err = h('div', { class: 'error', hidden: true, role: 'alert' });
-  const showErr = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+  const { slot, show: showErr, clear: clearError } = formFeedback();
 
   const title = h('input', { required: true, class: 'input', type: 'text', maxlength: '150', value: lec ? lec.title : '', placeholder: 'Например, введение в SQL' });
   const subject = h('input', { required: true, class: 'input', type: 'text', maxlength: '100', list: 'subjects', value: lec ? lec.subject : pendingSubject, placeholder: 'Например, базы данных' });
@@ -1197,21 +1227,22 @@ async function viewForm(params) {
   const video = h('input', { class: 'input', type: 'url', inputmode: 'url', autocapitalize: 'none', value: lec && lec.video ? lec.video.source_url : '', placeholder: 'https://rutube.ru/video/…' });
   const pinned = h('input', { type: 'checkbox', checked: !!(lec && lec.pinned) });
 
-  const groupBox = h('div', { class: 'wrapchips' });
+  const groupBox = h('div', { class: 'wrapchips', tabindex: '-1', role: 'group', 'aria-labelledby': 'lecture-groups' });
   const groupSummary = h('p', { class: 'hint', role: 'status' });
   const groupQuery = h('input', { class: 'input', type: 'search', placeholder: 'Найти группу',
     'aria-label': 'Найти группу', oninput: e => { e.stopPropagation(); paintGroups(); },
     onchange: e => e.stopPropagation(), onkeydown: e => { if (e.key === 'Enter') e.preventDefault(); } });
   function updateSelection() {
     const names = groupsRes.groups.filter(g => selected.has(g.id)).map(g => g.name);
-    groupSummary.textContent = names.length ? 'Выбрано групп: ' + names.length + ' · ' + names.join(', ')
+    groupSummary.textContent = !groupsRes.groups.length ? 'Попросите администратора создать группу'
+      : names.length ? 'Выбрано групп: ' + names.length + ' · ' + names.join(', ')
       : 'Выберите хотя бы одну группу';
   }
   function paintGroups() {
     updateSelection();
     const q = normSearch(groupQuery.value.trim());
     const matches = groupsRes.groups.filter(g => normSearch(g.name).includes(q));
-    fill(groupBox, matches.length ? matches.map(g => {
+    fill(groupBox, !groupsRes.groups.length ? null : matches.length ? matches.map(g => {
       const on = selected.has(g.id);
       const cb = h('input', { type: 'checkbox', checked: on });
       const mark = icon('check');
@@ -1258,8 +1289,9 @@ async function viewForm(params) {
 
   const picker = h('input', { type: 'file', multiple: true, hidden: true,
     accept: cfg.allowed_extensions.join(',') });
+  const pickFiles = h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Добавить файлы');
   picker.addEventListener('change', () => {
-    const room = cfg.max_files - (lec ? lec.files.length : 0) - pending.length;
+    const room = cfg.max_files - (lec ? lec.files.length : 0);
     const reasons = [];
     for (const f of picker.files) {
       const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
@@ -1269,24 +1301,28 @@ async function viewForm(params) {
       pending.push({ file: f });
     }
     picker.value = '';
-    if (reasons.length) showErr('Не добавлены: ' + reasons.join('; ')); else err.hidden = true;
+    if (reasons.length) showErr('Не добавлены: ' + reasons.join('; '), pickFiles); else clearError();
     paintPending();
   });
 
   const submit = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, lec ? 'Сохранить' : 'Опубликовать');
   const form = h('form', { class: 'stack', novalidate: true, onsubmit: async ev => {
     ev.preventDefault();
-    err.hidden = true;
-    if (!title.value.trim()) return showErr('Введите название лекции');
-    if (!subject.value.trim()) return showErr('Укажите предмет');
-    if (!selected.size) return showErr('Выберите хотя бы одну группу');
+    clearError();
+    if (!title.value.trim()) return showErr('Введите название лекции', title);
+    if (!subject.value.trim()) return showErr('Укажите предмет', subject);
+    if (!selected.size) return showErr(groupsRes.groups.length
+      ? 'Выберите хотя бы одну группу' : 'Попросите администратора создать группу', groupBox);
     submit.disabled = true;
     const payload = { title: title.value, subject: subject.value, description: desc.value, group_ids: [...selected], video_url: video.value, pinned: pinned.checked };
     let lid = editId;
     try {
       if (editId) await api('PUT', '/api/lectures/' + editId, payload);
       else lid = (await api('POST', '/api/lectures', payload)).lecture.id;
-    } catch (e) { submit.disabled = false; return showErr(e.message); }
+    } catch (e) {
+      submit.disabled = false;
+      return showErr(e.message, e.code === 'invalid_groups' ? groupBox : e.code === 'invalid_video' ? video : null);
+    }
     let failed = 0;
     // Идём по копии списка и убираем удачные файлы: иначе при повторной отправке они загрузятся дважды.
     for (const p of pending.slice()) {
@@ -1306,9 +1342,9 @@ async function viewForm(params) {
     h('h1', { class: 'h1' }, lec ? 'Изменить лекцию' : 'Новая лекция'),
     h('div', { class: 'field required' }, h('label', { class: 'label', for: 'lecture-title' }, 'Название'), title),
     h('div', { class: 'field required' }, h('label', { class: 'label', for: 'lecture-subject' }, 'Предмет'), subject, h('datalist', { id: 'subjects' }, subjects.map(s => h('option', { value: s })))),
-    h('div', { class: 'field required', role: 'group', 'aria-labelledby': 'lecture-groups' },
+    h('div', { class: 'field required group-field' },
       h('span', { class: 'label', id: 'lecture-groups' }, 'Группы, которым доступна лекция'),
-      groupsRes.groups.length ? [groupsRes.groups.length > 6 ? groupQuery : null, groupBox, groupSummary] : h('div', { class: 'hint' }, 'Групп пока нет — попросите администратора создать их.')),
+      groupsRes.groups.length > 6 ? groupQuery : null, groupBox, groupSummary),
     h('div', { class: 'field' },
       pinToggle(pinned, 'Закрепить сверху списка', 'Лекция с пометкой «Важно» и её предмет будут первыми в списках.')),
     h('h2', { class: 'h2' }, 'Материалы лекции'),
@@ -1317,9 +1353,9 @@ async function viewForm(params) {
       h('div', { class: 'hint' }, 'RuTube, VK Видео или YouTube. Видео не хранится на портале — оно встраивается.')),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Файлы'),
       existing, pendingBox, picker,
-      h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Добавить файлы'),
+      pickFiles,
       h('div', { class: 'hint' }, 'PDF, презентации, документы, видео MP4/WebM. До ' + cfg.max_upload_mb + ' МБ каждый.')),
-    err, submit);
+    slot, submit);
   title.id = 'lecture-title';
   subject.id = 'lecture-subject';
   desc.id = 'lecture-description';
@@ -1345,13 +1381,13 @@ function bookMeta(b) {
   return parts.length ? parts.join(' · ') : '';
 }
 
-function bookCard(b, onFavoriteChange) {
+function bookCard(b, onFavoriteChange, showCategory = true) {
   const noSource = isStaff() && !b.file && !b.link;
   return h('div', { class: 'material-card' },
     h('a', { class: 'card book-card' + (b.pinned ? ' is-pinned' : ''), href: '#/book/' + b.id },
       cover(b),
       h('div', { class: 'grow' },
-        h('div', null, h('span', { class: 'tag' }, b.category)),
+        showCategory ? h('div', null, h('span', { class: 'tag' }, b.category)) : null,
         h('h3', null, b.title),
         b.authors ? h('div', { class: 'meta' }, b.authors) : null,
         bookMeta(b) ? h('div', { class: 'meta' }, bookMeta(b)) : null,
@@ -1381,9 +1417,9 @@ async function viewLibrary(params) {
   calcCategories();
 
   const list = h('div', { class: 'stack section-grid' });
-  const hero = catalogHeading('book', 'Книги', selected, ['книга', 'книги', 'книг']);
+  const hero = catalogHeading('book', 'Книги', selected);
   const quickSwitch = quickViewSwitch('Показывать книги', state.view,
-    { all: selected ? books.filter(b => b.category === selected).length : categories.length, favorites: 0, recent: 0 },
+    { favorites: 0, recent: 0 },
     value => { state.view = value; paint(); }, selected ? 'Все' : 'Разделы');
 
   function paint() {
@@ -1392,10 +1428,9 @@ async function viewLibrary(params) {
     const favorites = localItemMap(favoriteItems(), 'book');
     const recent = localItemMap(recentItems(), 'book');
     quickSwitch.update(state.view, {
-      all: selected ? sectionItems.length : categories.length,
       favorites: sectionItems.filter(b => favorites.has(b.id)).length,
       recent: sectionItems.filter(b => recent.has(b.id)).length,
-    }, !!q);
+    }, !!(q || state.format));
     // Как и в лекциях: сначала разделы, а общий список — только для поиска,
     // избранного, недавних и фильтра по типу материала.
     const browsingSections = !selected && state.view === 'all' && !q && !state.format;
@@ -1416,7 +1451,7 @@ async function viewLibrary(params) {
           ? a.category.localeCompare(b.category, 'ru') || a.title.localeCompare(b.title, 'ru')
           : a.title.localeCompare(b.title, 'ru')));
     }
-    hero.update(state.q.trim(), shown.length, selected
+    hero.update(selected
       ? (sectionItems.length
         ? sectionItems.length + ' ' + plural(sectionItems.length, 'книга', 'книги', 'книг')
         : 'В этом разделе пока нет книг')
@@ -1424,7 +1459,7 @@ async function viewLibrary(params) {
         ? books.length + ' ' + plural(books.length, 'книга', 'книги', 'книг') +
           ' · ' + categories.length + ' ' + plural(categories.length, 'раздел', 'раздела', 'разделов')
         : 'Нет книг');
-    tools.update(sectionItems.length, browsingSections ? categories.length : shown.length, !browsingSections);
+    tools.update(shown.length, browsingSections);
     if (browsingSections) {
       list.className = 'stack section-grid';
       if (!books.length) {
@@ -1458,8 +1493,7 @@ async function viewLibrary(params) {
             ? (state.view === 'favorites' ? 'В избранном пока пусто' : 'Недавно смотрели — пока пусто')
             : sectionItems.length ? 'Ничего не найдено' : 'В библиотеке пока нет книг'),
         sectionMissing ? h('div', { class: 'stack' },
-          'Возможно, раздел переименовали или все книги из него удалили.',
-          h('a', { class: 'btn', href: '#/library' }, icon('book'), 'Все разделы'))
+          'Возможно, раздел переименовали или все книги из него удалили.')
           : localEmpty ? h('div', { class: 'stack' },
             state.view === 'favorites'
               ? 'Нажмите звёздочку на карточке книги, и она появится здесь.'
@@ -1476,17 +1510,16 @@ async function viewLibrary(params) {
       const fav = localItemMap(favoriteItems(), 'book');
       const rec = localItemMap(recentItems(), 'book');
       quickSwitch.update(state.view, {
-        all: selected ? sectionItems.length : categories.length,
         favorites: sectionItems.filter(b => fav.has(b.id)).length,
         recent: sectionItems.filter(b => rec.has(b.id)).length,
-      }, !!q);
+      }, !!(q || state.format));
     };
-    fill(list, shown.map(b => bookCard(b, onFavoriteChange)));
+    fill(list, shown.map(b => bookCard(b, onFavoriteChange, !selected)));
   }
 
   const search = h('input', {
     class: 'input search', type: 'search',
-    placeholder: selected ? 'Поиск в разделе' : 'Поиск по всем книгам', value: state.q,
+    placeholder: selected ? 'Поиск в разделе' : 'Поиск по книгам', value: state.q,
     'aria-label': 'Поиск по библиотеке', oninput: e => { state.q = e.target.value; paint(); },
   });
   const sortSelect = h('select', {
@@ -1496,7 +1529,7 @@ async function viewLibrary(params) {
     h('option', { value: 'date', selected: bookSort === 'date' }, 'По дате'),
     h('option', { value: 'title', selected: bookSort === 'title' }, 'По названию'),
     h('option', { value: 'category', selected: bookSort === 'category' }, 'По разделу'));
-  const tools = catalogTools('book', quickSwitch.node, search, sortSelect, state, paint, selected);
+  const tools = catalogTools('book', hero.node, quickSwitch.node, search, sortSelect, state, paint);
   paint();
 
   // Каталог изменился (книгу добавили с другого устройства) — обновляем на месте, поиск и фильтр остаются
@@ -1518,7 +1551,7 @@ async function viewLibrary(params) {
       selected ? 'Добавить книгу в этот раздел' : 'Добавить книгу'),
     h('a', { class: 'btn btn-sm', href: '#/book/import',
       onclick: () => { pendingCategory = selected; } }, icon('file'), 'Загрузить несколько')) : null;
-  return Object.assign([hero.node, adders, tools.node, list,
+  return Object.assign([tools.header, adders, tools.node, list,
     h('p', { class: 'hint' }, 'Книги размещены для обучения в техникуме. Не распространяйте файлы за его пределами.')], { reload });
 }
 
@@ -1582,8 +1615,7 @@ async function viewBookForm(params) {
   if (book && !book.can_edit) throw new ApiError(403, 'Править можно только свои книги');
   let pending = null;
   let hadFile = !!(book && book.file);
-  const err = h('div', { class: 'error', hidden: true, role: 'alert' });
-  const showErr = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+  const { slot, show: showErr, clear: clearError } = formFeedback();
   const text = (value, ph, max) => h('input', { class: 'input', type: 'text', maxlength: String(max), value: value || '', placeholder: ph });
 
   const title = text(book && book.title, 'Например: Основы информационной безопасности', 200);
@@ -1625,14 +1657,15 @@ async function viewBookForm(params) {
   paintFile();
 
   const picker = h('input', { type: 'file', hidden: true, accept: cfg.book_extensions.join(',') });
+  const pickFiles = h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), hadFile || pending ? 'Заменить файл' : 'Выбрать файл');
   picker.addEventListener('change', () => {
     const f = picker.files[0];
     picker.value = '';
     if (!f) return;
     const ext = '.' + (f.name.split('.').pop() || '').toLowerCase();
-    if (!cfg.book_extensions.includes(ext)) return showErr('Тип файла «' + f.name + '» не поддерживается. Подойдут: ' + cfg.book_extensions.join(', '));
-    if (f.size > cfg.max_upload_mb * 1048576) return showErr('Файл «' + f.name + '» больше ' + cfg.max_upload_mb + ' МБ');
-    err.hidden = true;
+    if (!cfg.book_extensions.includes(ext)) return showErr('Тип файла «' + f.name + '» не поддерживается. Подойдут: ' + cfg.book_extensions.join(', '), pickFiles);
+    if (f.size > cfg.max_upload_mb * 1048576) return showErr('Файл «' + f.name + '» больше ' + cfg.max_upload_mb + ' МБ', pickFiles);
+    clearError();
     pending = { file: f };
     paintFile();
   });
@@ -1640,9 +1673,12 @@ async function viewBookForm(params) {
   const submit = h('button', { class: 'btn btn-primary btn-block', type: 'submit' }, book ? 'Сохранить' : 'Добавить в библиотеку');
   const form = h('form', { class: 'stack', novalidate: true, onsubmit: async ev => {
     ev.preventDefault();
-    err.hidden = true;
-    if (!title.value.trim()) return showErr('Введите название книги');
-    if (!category.value.trim()) return showErr('Укажите дисциплину или раздел');
+    clearError();
+    if (!title.value.trim()) return showErr('Введите название книги', title);
+    if (!category.value.trim()) return showErr('Укажите дисциплину или раздел', category);
+    if (year.value.trim() && (!/^\d{4}$/.test(year.value.trim()) || year.value < 1800 || year.value > 2100)) {
+      return showErr('Укажите год издания от 1800 до 2100', year);
+    }
     submit.disabled = true;
     const payload = {
       title: title.value, authors: authors.value, category: category.value, year: year.value.trim() || null,
@@ -1652,7 +1688,10 @@ async function viewBookForm(params) {
     try {
       if (editId) await api('PUT', '/api/books/' + editId, payload);
       else bid = (await api('POST', '/api/books', payload)).book.id;
-    } catch (e) { submit.disabled = false; return showErr(e.message); }
+    } catch (e) {
+      submit.disabled = false;
+      return showErr(e.message, e.code === 'invalid_link' ? link : e.code === 'invalid_year' ? year : null);
+    }
     if (pending) {
       try {
         await uploadTo('/api/books/' + bid + '/file', pending.file, r => { if (pending && pending.bar) pending.bar.style.width = Math.round(r * 100) + '%'; });
@@ -1683,13 +1722,13 @@ async function viewBookForm(params) {
       pinToggle(pinned, 'Закрепить сверху каталога', 'Книга с пометкой «Важно» и её раздел будут первыми в списках.')),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Файл книги'),
       fileBox, picker,
-      h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), hadFile || pending ? 'Заменить файл' : 'Выбрать файл'),
+      pickFiles,
       h('div', { class: 'hint' }, 'PDF, EPUB или DjVu, до ' + cfg.max_upload_mb + ' МБ. Студенты увидят книгу, когда у неё появится файл или ссылка.')),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'book-link' }, 'Ссылка на книгу'), link,
       h('div', { class: 'hint' }, 'Если книга лежит во внешней электронной библиотеке (ЭБС) — можно дать ссылку вместо файла или вместе с ним.')),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'book-source' }, 'Источник и основание размещения'), source,
       h('div', { class: 'hint' }, 'Откуда книга и почему её можно разместить: правообладатель, договор, свободная лицензия, общественное достояние.')),
-    err, submit);
+    slot, submit);
   for (const [name, field] of Object.entries({ title, authors, category, year, publisher, desc, link, source })) {
     field.id = 'book-' + name;
   }
@@ -1707,14 +1746,14 @@ async function viewBookImport() {
   const list = await api('GET', '/api/books');
   const items = [];
   let running = false;
-  const err = h('div', { class: 'error', hidden: true, role: 'alert' });
-  const showErr = t => { err.textContent = t; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
-  const category = h('input', { class: 'input', type: 'text', maxlength: '100', list: 'import-cats', value: pendingCategory, placeholder: 'Например: ОП.01 Основы информационной безопасности' });
+  const { slot, show: showErr, clear: clearError } = formFeedback();
+  const category = h('input', { class: 'input', type: 'text', id: 'import-category', required: true, maxlength: '100', list: 'import-cats', value: pendingCategory, placeholder: 'Например: ОП.01 Основы информационной безопасности' });
   pendingCategory = '';
   const source = h('input', { class: 'input', type: 'text', maxlength: '300', placeholder: 'Например: издательство «Академия», по договору; свободная лицензия' });
   const rows = h('div', { class: 'stack' });
   const summary = h('div', { class: 'hint' });
   const picker = h('input', { type: 'file', hidden: true, multiple: true, accept: cfg.book_extensions.join(',') });
+  const pickFiles = h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Выбрать файлы');
   const start = h('button', { class: 'btn btn-primary btn-block', type: 'button' }, 'Загрузить');
 
   function paint() {
@@ -1748,14 +1787,15 @@ async function viewBookImport() {
       items.push({ file: f, title: titleFromFileName(f.name) || f.name, done: false, error: '', bookId: null });
     }
     picker.value = '';
-    if (skipped.length) showErr('Не добавлены: ' + skipped.join('; ')); else err.hidden = true;
+    if (skipped.length) showErr('Не добавлены: ' + skipped.join('; '), pickFiles); else clearError();
     paint();
   });
 
   start.addEventListener('click', async () => {
-    err.hidden = true;
-    if (!category.value.trim()) return showErr('Укажите дисциплину или раздел: по нему книги собираются в разделы библиотеки');
-    if (items.some(it => !it.done && !it.title.trim())) return showErr('У каждой книги должно быть название');
+    clearError();
+    if (!category.value.trim()) return showErr('Укажите дисциплину или раздел', category);
+    const missing = items.findIndex(it => !it.done && !it.title.trim());
+    if (missing !== -1) return showErr('Введите название книги', rows.children[missing].querySelector('input'));
     running = true;
     paint();
     let ok = 0, failed = 0;
@@ -1789,13 +1829,12 @@ async function viewBookImport() {
   paint();
   return h('div', { class: 'card form-card' }, h('div', { class: 'stack' },
     h('h1', { class: 'h1' }, 'Загрузить несколько книг'),
-    h('div', { class: 'field' }, h('label', { class: 'label' }, 'Дисциплина или раздел (одна для всех)'), category,
+    h('div', { class: 'field required' }, h('label', { class: 'label', for: 'import-category' }, 'Дисциплина или раздел (одна для всех)'), category,
       h('datalist', { id: 'import-cats' }, list.categories.map(c => h('option', { value: c })))),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Источник и основание размещения (одно для всех)'), source,
       h('div', { class: 'hint' }, 'Правообладатель, договор, свободная лицензия. Можно оставить пустым и указать позже.')),
-    picker,
-    h('button', { type: 'button', class: 'btn', onclick: () => picker.click() }, icon('plus'), 'Выбрать файлы'),
-    summary, rows, err, start));
+    h('div', { class: 'field' }, picker, pickFiles),
+    summary, rows, slot, start));
 }
 
 // ------------------------------------------------------------------ избранное, статистика, корзина
@@ -2028,26 +2067,15 @@ async function viewProfile() {
     try { staffStats = await api('GET', '/api/my/stats'); }
     catch (e) { if (e && e.status === 401) throw e; }
   }
-  const displayName = me.role === 'student' ? me.group.name : me.user.full_name;
-  const roleLine = me.role === 'student'
-    ? 'Студент · вход по коду группы'
-    : (me.role === 'admin' ? 'Администратор · управление порталом' : 'Преподаватель · личные материалы');
+  const student = me.role === 'student';
   const identity = h('div', { class: 'profile-hero' },
-    h('div', { class: 'avatar' }, initials(displayName)),
+    h('div', { class: 'avatar', 'aria-hidden': 'true' }, student ? icon('cap') : initials(me.user.full_name)),
     h('div', { class: 'grow' },
-      h('h1', { class: 'h1' }, displayName),
-      h('div', { class: 'meta' }, roleLine)));
-
-  const details = me.role === 'student'
-    ? [kv('users', 'Группа', me.group.name),
-       kv('cap', 'Роль', 'Студент'),
-       kv('key', 'Вход', 'по коду группы'),
-       cfg.org ? kv('school', 'Учебное заведение', cfg.org) : null]
-    : [kv('user', 'Имя', me.user.full_name),
-       me.role === 'admin' ? kv('key', 'Логин', me.user.login) : kv('key', 'Вход', 'по личному ключу'),
-       kv('shield', 'Роль', roleName(me.role))];
+      h('h1', { class: 'h1' }, student ? 'Студент' : me.user.full_name),
+      h('div', { class: 'meta' }, student ? 'Вход по коду группы'
+        : me.role === 'admin' ? 'Администратор · ' + me.user.login : 'Преподаватель · вход по личному ключу')));
   nodes.push(h('section', { class: 'card profile-overview' }, identity,
-    h('div', { class: 'profile-data' }, h('h2', { class: 'h2' }, 'Данные'), details)));
+    student && cfg.org ? h('div', { class: 'profile-org' }, icon('school'), cfg.org) : null));
 
   const savedCard = h('a', { class: 'card link-card', href: '#/saved' },
     h('div', { class: 'link-card-ico' }, icon('star')),
@@ -2323,8 +2351,6 @@ async function viewAdmin() {
       h('div', { class: 's' }, sub));
     const row = (label, value) => h('div', { class: 'stat-row' }, h('span', {}, label), h('b', {}, String(value)));
 
-    const loginStatLabel = h('span', {}, '');
-    const loginStatValue = h('div', { class: 'v' }, '');
     const loginTitle = h('h2', { class: 'h2' }, '');
     const loginTotalValue = h('b', {}, '');
     const loginRoleValues = {};
@@ -2360,8 +2386,6 @@ async function viewAdmin() {
       const values = ['admin', 'teacher', 'student'].map(r => Number(counts[r]) || 0);
       const total = values.reduce((sum, value) => sum + value, 0);
       const title = 'Входы за ' + loginDays + ' дней';
-      loginStatLabel.textContent = title;
-      loginStatValue.textContent = String(total);
       loginTitle.textContent = title;
       loginTotalValue.textContent = String(total);
       ['admin', 'teacher', 'student'].forEach((r, i) => {
@@ -2371,21 +2395,17 @@ async function viewAdmin() {
       loginPeriodSwitch.update(loginDays);
     }
 
-    const cards = h('div', { class: 'stats-grid' },
+    const cards = h('div', { class: 'stats-grid admin-stats' },
       stat('Группы', s.groups, 'всего', 'users'),
       stat('Преподаватели', s.teachers.active, 'из ' + s.teachers.total + ' активны', 'school'),
       stat('Лекции', s.lectures.total, 'просмотров: ' + s.lectures.views, 'play'),
       stat('Книги', s.books.total, 'в каталоге', 'book'),
       stat('Файлы', s.files.total, fmtSize(s.files.bytes), 'file'),
       stat('Скачивания', s.downloads ? s.downloads.total : 0,
-        'файлы лекций: ' + (s.downloads ? s.downloads.lecture_files : 0) + ' · книги: ' + (s.downloads ? s.downloads.books : 0), 'download'),
-      h('div', { class: 'stat login-stat' },
-        h('div', { class: 'k' }, icon('key'), loginStatLabel),
-        loginStatValue,
-        h('div', { class: 's' }, 'всего за всё время: ' + allTotal)));
+        'файлы лекций: ' + (s.downloads ? s.downloads.lecture_files : 0) + ' · книги: ' + (s.downloads ? s.downloads.books : 0), 'download'));
 
     const loginCard = h('div', { class: 'card stack stats-login-card' },
-      loginTitle,
+      h('div', { class: 'row between login-total' }, loginTitle, loginTotalValue),
       loginPeriodSwitch.node,
       ...['admin', 'teacher', 'student'].map(r => {
         const value = h('b', {}, '');
@@ -2396,7 +2416,7 @@ async function viewAdmin() {
           h('span', {}, roleName(r)), value,
           h('div', { class: 'stats-period-bar', 'aria-hidden': 'true' }, bar));
       }),
-      h('div', { class: 'stat-row stats-period-total' }, h('span', {}, 'Всего'), loginTotalValue),
+      row('Входов за всё время', allTotal),
       h('div', { class: 'hint' }, 'Всего записей в журнале: ' + s.audit + '. Ключи, коды и пароли не записываются.'));
     paintLoginPeriod();
 
@@ -2446,7 +2466,7 @@ async function viewAdmin() {
       h('div', { class: 'hint' }, 'Считаются записи, созданные за выбранный период.'));
     paintAddedPeriod();
 
-    const topCard = h('div', { class: 'card stack' },
+    const topCard = h('div', { class: 'card stack stats-popular' },
       h('h2', { class: 'h2' }, 'Популярные лекции'),
       s.top_lectures.length ? s.top_lectures.map(l => h('div', { class: 'item' },
         h('div', { class: 'grow' },

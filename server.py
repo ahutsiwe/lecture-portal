@@ -734,12 +734,12 @@ def visible_where(ctx):
 def read_group_ids(conn, data):
     ids = data.get("group_ids")
     if not isinstance(ids, list) or not ids or len(ids) > 300 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
-        raise ApiError(400, "Выберите хотя бы одну группу")
+        raise ApiError(400, "Выберите хотя бы одну группу", "invalid_groups")
     ids = sorted(set(ids))
     ph = ",".join("?" * len(ids))
     found = conn.execute("SELECT COUNT(*) FROM groups WHERE id IN (%s)" % ph, ids).fetchone()[0]
     if found != len(ids):
-        raise ApiError(400, "Одной из выбранных групп не существует")
+        raise ApiError(400, "Одной из выбранных групп не существует", "invalid_groups")
     return ids
 
 
@@ -748,11 +748,11 @@ def read_video(data):
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return (None, None, None, None)
     if not isinstance(raw, str) or len(raw) > 500:
-        raise ApiError(400, "Ссылка на видео некорректна")
+        raise ApiError(400, "Ссылка на видео некорректна", "invalid_video")
     try:
         return parse_video_url(raw)
     except ValueError as e:
-        raise ApiError(400, str(e))
+        raise ApiError(400, str(e), "invalid_video")
 
 
 # ----- служебные --------------------------------------------------------
@@ -1331,18 +1331,18 @@ def read_link(data):
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         return None
     if not isinstance(raw, str) or len(raw) > 500:
-        raise ApiError(400, "Ссылка некорректна")
+        raise ApiError(400, "Ссылка некорректна", "invalid_link")
     raw = raw.strip()
     if re.search(r"[\s\x00-\x1f\x7f]", raw):
-        raise ApiError(400, "Ссылка не должна содержать пробелов")
+        raise ApiError(400, "Ссылка не должна содержать пробелов", "invalid_link")
     try:
         parts = urllib.parse.urlsplit(raw)
         host = parts.hostname
         parts.port  # noqa: B018 — проверяет, что порт корректный
     except ValueError:
-        raise ApiError(400, "Ссылка некорректна")
+        raise ApiError(400, "Ссылка некорректна", "invalid_link")
     if parts.scheme not in ("http", "https") or not host or parts.username or parts.password:
-        raise ApiError(400, "Ссылка должна начинаться с http:// или https://")
+        raise ApiError(400, "Ссылка должна начинаться с http:// или https://", "invalid_link")
     return raw
 
 
@@ -1353,7 +1353,7 @@ def read_year(data):
     if isinstance(raw, str) and raw.strip().isdigit():
         raw = int(raw.strip())
     if not isinstance(raw, int) or isinstance(raw, bool) or not 1800 <= raw <= 2100:
-        raise ApiError(400, "Год издания: число от 1800 до 2100")
+        raise ApiError(400, "Год издания: число от 1800 до 2100", "invalid_year")
     return raw
 
 
