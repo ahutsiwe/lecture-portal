@@ -1,0 +1,236 @@
+<svg xmlns="http://www.w3.org/2000/svg" fill="none">
+<defs><pattern id="tiny" width="3.6" height="3.6" patternUnits="userSpaceOnUse" patternTransform="rotate(32)"><path d="M0 0V4" stroke="#69849a" stroke-width="1.5"/></pattern></defs>
+  <symbol id="database" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 36 v10c0 11 42 11 42 0v-10Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M14 41v6m4 -4v6m4 -5v6m4 -5v6m4 -5v6" stroke="var(--slate)" stroke-width="1.1"/>
+    <path d="M44 44l4 -2" stroke="var(--mark)" stroke-width="2.3"/>
+    <ellipse cx="31" cy="36" rx="21" ry="7.8" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <path d="M10 25 v10c0 11 42 11 42 0v-10Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M14 30v6m4 -4v6m4 -5v6m4 -5v6m4 -5v6" stroke="var(--slate)" stroke-width="1.1"/>
+    <path d="M44 33l4 -2" stroke="var(--mark)" stroke-width="2.3"/>
+    <ellipse cx="31" cy="25" rx="21" ry="7.8" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <path d="M10 14 v10c0 11 42 11 42 0v-10Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M14 19v6m4 -4v6m4 -5v6m4 -5v6m4 -5v6" stroke="var(--slate)" stroke-width="1.1"/>
+    <path d="M44 22l4 -2" stroke="var(--mark)" stroke-width="2.3"/>
+    <ellipse cx="31" cy="14" rx="21" ry="7.8" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="31" cy="14" rx="14.4" ry="4.6" stroke="var(--dim)" stroke-width="1.1" fill="none"/>
+    <path d="M34 10q8 .3 10 3" stroke="var(--mark)" stroke-width="1.55"/>
+  </symbol>
+  <symbol id="code" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M9 17l35 -9 11 6v31L21 55 9 48Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M9 17L21 23 55 14 44 8Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M21 23l34 -9v31L21 55Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M21 30l34 -9M13 21v13M17 23v12" stroke="var(--slate)" stroke-width="1.1"/>
+    <path d="M33 35l-5 5 5 2M45 32l5 3 -5 5" stroke="var(--diagram)" stroke-width="1.95"/>
+    <path d="M41 30l-5 15" stroke="var(--mark)" stroke-width="2.3"/>
+    <path d="M25 25l2 -.4m2 -.4 2 -.5m2 -.5 2 -.4" stroke="var(--slate)" stroke-width="1.6"/>
+  </symbol>
+  <symbol id="web" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="7" y="11" width="45" height="36" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="3"/>
+    <path d="M7,19L52,19" stroke="var(--diagram)" stroke-width="1.35"/>
+    <path d="M12 15h1m4 0h1m4 0h1" stroke="var(--mark)" stroke-width="2"/>
+    <ellipse cx="31" cy="35" rx="12.6" ry="12.6" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="31" cy="35" rx="6.6" ry="12.6" stroke="var(--diagram)" stroke-width="1.1" fill="none"/>
+    <path d="M18.5 35h25M21 28q10 3 20 0M21 42q10 -4 20 0M31 22.5v25" stroke="var(--diagram)" stroke-width="1.06"/>
+    <path d="M39 37l18 7 -8 2 5 8 -4 2 -5 -8 -4 6Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+  </symbol>
+  <symbol id="security" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 6l21 8v14q0 17 -21 27Q10 45 10 28V14Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M30 10l17 7v11q0 14 -17 23Q14 42 14 28V17Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M24 28v-4a6 6 0 0 1 12 0v4" stroke="var(--diagram)" stroke-width="2.05"/>
+    <rect x="21" y="27" width="18" height="14" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="2"/>
+    <circle cx="30" cy="33" r="2.1" fill="var(--mark)"/>
+    <path d="M30,34L30,37" stroke="var(--mark)" stroke-width="2"/>
+  </symbol>
+  <symbol id="network" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 48h51M30 9v43" stroke="var(--dim)" stroke-width="1.05" stroke-dasharray="3 3"/>
+    <path d="M31 19v11M14 37v-7h34v7" stroke="var(--diagram)" stroke-width="1.85"/>
+    <rect x="22" y="7" width="18" height="13" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.5"/>
+    <path d="M26 24h10m-5 0v-4" stroke="var(--diagram)" stroke-width="1.45"/>
+    <path d="M25 17l4 -7m0 7 3 -6" stroke="var(--dim)" stroke-width="1.1"/>
+    <rect x="5" y="36" width="18" height="13" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.5"/>
+    <path d="M9 53h10m-5 0v-4" stroke="var(--diagram)" stroke-width="1.45"/>
+    <path d="M8 46l4 -7m0 7 3 -6" stroke="var(--dim)" stroke-width="1.1"/>
+    <rect x="39" y="36" width="18" height="13" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.5"/>
+    <path d="M43 53h10m-5 0v-4" stroke="var(--diagram)" stroke-width="1.45"/>
+    <path d="M42 46l4 -7m0 7 3 -6" stroke="var(--dim)" stroke-width="1.1"/>
+    <rect x="27" y="27" width="8" height="6" fill="var(--mark)" stroke="var(--diagram)" stroke-width="1.58" rx="0.9"/>
+  </symbol>
+  <symbol id="system" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 12l5 -4h41l4 4v29l-4 4H11l-4 -4Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <rect x="7" y="12" width="46" height="33" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="2.5"/>
+    <rect x="11" y="16" width="38" height="23" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.4"/>
+    <path d="M40,42L45,42" stroke="var(--mark)" stroke-width="1.62"/>
+    <path d="M17 23l6 4 -6 4m10 0h9" stroke="var(--diagram)" stroke-width="2.1"/>
+    <path d="M25 45h11l1 5 7 3H17l7 -3Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+  </symbol>
+  <symbol id="algorithm" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 11v9m-12 8h-7v12h10M43 28h8v12H40M30 34v12" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M30 20l13 8 -13 8 -13 -8Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <rect x="19" y="5" width="22" height="10" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="5"/>
+    <rect x="4" y="39" width="14" height="11" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.6"/>
+    <rect x="44" y="39" width="14" height="11" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.6"/>
+    <path d="M11 50v5h40v-5M31 44v11" stroke="var(--slate)" stroke-width="1.56"/>
+    <path d="M27 28l2 2 4 -4" stroke="var(--mark)" stroke-width="2"/>
+  </symbol>
+  <symbol id="design" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M31 3v56M5 18v31M57 18v31M5 20l50 26M56 19L6 46" stroke="var(--dim)" stroke-width="1.05" stroke-dasharray="3 3"/>
+    <path d="M12 21l19 -10 19 10 -19 11Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M12 21v21l19 11V32Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M31 32l19 -11v21L31 53Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M21.5 16l18.5 11v21M22 48V27L40 16M12 31l19 11 19 -11" stroke="var(--diagram)" stroke-width="1.24"/>
+    <path d="M31 32l9 -5v10l-9 5Z" fill="var(--mark)" stroke="var(--mark)"/>
+  </symbol>
+  <symbol id="mechanics" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 32H61M31 4v56" stroke="var(--dim)" stroke-width="1.05" stroke-dasharray="3 3"/>
+    <path d="M49.1 26.2 49.7 28.6 54.8 29 54.8 35 49.7 35.4 49.1 37.9 48.1 40.3 52 43.5 48.5 48.5 44.2 45.7 42.1 47.4 40 48.7 41.2 53.7 35.5 55.6 33.6 50.8 30.9 51 28.4 50.8 26.5 55.6 20.8 53.7 22 48.7 19.8 47.3 17.8 45.7 13.5 48.5 10 43.5 13.9 40.3 12.9 37.8 12.3 35.4 7.2 35 7.2 29 12.3 28.6 12.9 26.1 13.9 23.7 10 20.5 13.5 15.5 17.8 18.3 19.9 16.6 22 15.3 20.8 10.3 26.5 8.4 28.4 13.2 31.1 13 33.6 13.2 35.5 8.4 41.2 10.3 40 15.3 42.2 16.7 44.2 18.3 48.5 15.5 52 20.5 48.1 23.7Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <ellipse cx="31" cy="32" rx="14.3" ry="14.3" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="31" cy="32" rx="7.4" ry="7.4" stroke="var(--diagram)" stroke-width="1.55" fill="none"/>
+    <path d="M31 17.7a14.3 14.3 0 0 1 14.3 14.3" stroke="var(--mark)" stroke-width="2.3"/>
+    <path d="M19,32L43,32" stroke="var(--dim)"/>
+    <path d="M31,20L31,44" stroke="var(--dim)"/>
+  </symbol>
+  <symbol id="viaduct" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 24h52v5H5ZM7 29v15h6c1-15 17-15 18 0h4c1-15 16-15 17 0h4V29Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M7 24v-7m8 7v-7m8 7v-7m8 7v-7m8 7v-7m8 7v-7m8 7v-7M6 17h50M5 48h11m4 0h22m5 0h10M15 52h15m4 0h8" stroke="var(--diagram)" stroke-width="1.3"/>
+    <path d="M32 13a8 8 0 0 1 16 0" fill="var(--mark)" stroke="var(--mark)"/>
+  </symbol>
+  <symbol id="road" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 23h54M11 23l8-10 9 10M32 23l12-15 11 15" stroke="var(--slate)" stroke-width="1.35"/>
+    <path d="M28 24C30 31 48 31 40 38S28 44 31 54H7c-2-9 19-16 23-19s-4-7-4-11Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M27 25c1 5 15 7 6 13-7 4-15 7-14 16" stroke="var(--mark)" stroke-width="2" stroke-dasharray="4 4"/>
+    <path d="M50 37v15M45 37l5 -9 5 9Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M48,52L52,52" stroke="var(--diagram)" stroke-width="1.35"/>
+  </symbol>
+  <symbol id="geodesy" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 10h29v11H18Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <rect x="10" y="8" width="8" height="15" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.6"/>
+    <rect x="47" y="11" width="7" height="9" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.6"/>
+    <path d="M25 21v7h12v-7M31 34v21M29 34L14 54h4l13-18 13 18h4L34 34" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <rect x="20" y="28" width="22" height="6" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="1.6"/>
+    <ellipse cx="31" cy="15.5" rx="4" ry="4" stroke="var(--mark)" stroke-width="1.55" fill="var(--bg)"/>
+    <path d="M4 15h6M54 15h5M31 4v5" stroke="var(--dim)" stroke-width="1.05" stroke-dasharray="3 3"/>
+  </symbol>
+  <symbol id="truck" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="5" y="15" width="32" height="25" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.58" rx="1.6"/>
+    <path d="M37 24h11l8 10v9H5v-3h32ZM41 27h6l6 8H41Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <ellipse cx="15" cy="44" rx="5.8" ry="5.8" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="15" cy="44" rx="2" ry="2" stroke="var(--slate)" stroke-width="1.55" fill="none"/>
+    <ellipse cx="30" cy="44" rx="5.8" ry="5.8" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="30" cy="44" rx="2" ry="2" stroke="var(--slate)" stroke-width="1.55" fill="none"/>
+    <ellipse cx="47" cy="44" rx="5.8" ry="5.8" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="47" cy="44" rx="2" ry="2" stroke="var(--slate)" stroke-width="1.55" fill="none"/>
+    <path d="M5 53h52M53 39h3" stroke="var(--diagram)" stroke-width="1.3"/>
+    <path d="M12 27h16m-6 -5 6 5-6 5" stroke="var(--mark)" stroke-width="2.3"/>
+  </symbol>
+  <symbol id="electricity" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M21 12a13 13 0 0 1 19 0q9 9 2 20-5 5-5 10H24q0-5-5-10-7-11 2-20Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M33 15L24 27h7l-2 9 10-13h-7Z" fill="var(--mark)" stroke="var(--mark)"/>
+    <path d="M23 43h15m-14 4h13m-12 4h11m-9 1q4 6 7 0M9 29l5-1m-6-10 5 1M9 8l6 4m30 0 6-4m-3 12 6-1m-6 9 6 1" stroke="var(--diagram)" stroke-width="1.65"/>
+  </symbol>
+  <symbol id="ruler" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 52L10 9l42 43ZM16 45V25l19 20Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65" fill-rule="evenodd"/>
+    <path d="M13,52L13,48" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M17,52L17,49" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M21,52L21,48" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M25,52L25,49" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M29,52L29,48" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M33,52L33,49" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M37,52L37,48" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M41,52L41,49" stroke="var(--slate)" stroke-width="1.05"/>
+    <path d="M24 13l6-6 27 27-6 6-27-27ZM51 40l8 2-2-8M29 17l6-6" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M33 16l18 18" stroke="var(--mark)" stroke-width="2"/>
+  </symbol>
+  <symbol id="materials" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="7" y="17" width="24" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="31" y="17" width="24" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="7" y="27" width="12" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="19" y="27" width="24" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="43" y="27" width="12" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="7" y="37" width="24" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="31" y="37" width="24" height="9.5" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="7" y="47" width="12" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="19" y="47" width="24" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <rect x="43" y="47" width="12" height="9.5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0"/>
+    <path d="M7 17l10-9h41l-3 9ZM31 17l8-9M55 17l3-9v38l-3 10" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M22 30h18" stroke="var(--mark)" stroke-width="1.8"/>
+  </symbol>
+  <symbol id="car" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 34L13 19q1-3 5-3h26q4 0 5 3l7 15v13H6ZM14 31l5-11h24l5 11Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65" fill-rule="evenodd"/>
+    <path d="M6 34h50v12H6ZM8 47v5h8v-5M46 47v5h8v-5" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M8 29l-4-2v-3h6M54 29l4-2v-3h-6M23 39h16m-15 3h14m-17-15 6-5" stroke="var(--diagram)" stroke-width="1.2"/>
+    <path d="M11 38l7 1m33-1-7 1" stroke="var(--mark)" stroke-width="2.5"/>
+  </symbol>
+  <symbol id="tractor" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="18" cy="42" rx="12" ry="12" stroke="var(--diagram)" stroke-width="1.55" fill="url(#tiny)"/>
+    <ellipse cx="18" cy="42" rx="6.6" ry="6.6" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="46" cy="45" rx="9" ry="9" stroke="var(--diagram)" stroke-width="1.55" fill="url(#tiny)"/>
+    <ellipse cx="46" cy="45" rx="4.1" ry="4.1" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <path d="M10 28V12h19l4 14h18v9M15 26V15h10l3 11ZM7 12h25M33 44h3M8 56h48M43 26V13h4v13" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M36 29v6m4-6v6m4-6v5" stroke="var(--mark)" stroke-width="1.8"/>
+  </symbol>
+  <symbol id="chart" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M7 18h48M7 30h48M7 42h48" stroke="var(--dim)" stroke-width="1.05" stroke-dasharray="3 3"/>
+    <rect x="10" y="36" width="10" height="16" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0.4"/>
+    <rect x="26" y="26" width="10" height="26" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.58" rx="0.4"/>
+    <rect x="42" y="17" width="10" height="35" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.58" rx="0.4"/>
+    <path d="M5 52h52M6 28l13-8 9 2 17-14m-8 0h8v7" stroke="var(--mark)" stroke-width="1.9"/>
+  </symbol>
+  <symbol id="textbook" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 14Q20 11 31 20Q42 11 57 14v32q-14-2-26 6Q19 44 5 46ZM31 20v32" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M9 10Q22 10 31 17Q42 10 54 10M10 21q9 0 16 4m-16 3q9 0 16 4m-16 3q9 0 16 4m10-14 6-3m-6 10q8-4 16-4m-16 11q8-4 16-4" stroke="var(--diagram)" stroke-width="1.25"/>
+    <path d="M44 15v11l4-4 4 2V13Z" fill="var(--mark)" stroke="var(--mark)" stroke-width="1.25"/>
+  </symbol>
+  <symbol id="atom" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="31" cy="31" rx="26" ry="10.5" stroke="var(--diagram)" stroke-width="1.5" transform="rotate(0 31 31)"/>
+    <ellipse cx="31" cy="31" rx="26" ry="10.5" stroke="var(--diagram)" stroke-width="1.5" transform="rotate(60 31 31)"/>
+    <ellipse cx="31" cy="31" rx="26" ry="10.5" stroke="var(--diagram)" stroke-width="1.5" transform="rotate(120 31 31)"/>
+    <circle cx="31" cy="31" r="4.2" fill="var(--mark)"/>
+    <circle cx="56" cy="29" r="2.4" fill="var(--diagram)"/>
+  </symbol>
+  <symbol id="math" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 12h47M6 23h47M6 34h47M6 45h47M13 8v48M24 8v48M46 8v48" stroke="var(--dim)" stroke-width="1.05" stroke-dasharray="3 3"/>
+    <path d="M6 45h50l-5-4M13 55V6l-4 5m13 38 4-3M35 42v6" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M7 19Q20 58 33 29L44 11Q53 0 56 19" stroke="var(--mark)" stroke-width="2.15"/>
+  </symbol>
+  <symbol id="pen" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 54L18 37 47 8q2-2 5 1l3 3q2 2 0 4L26 46ZM18 37l8 9M44 12l8 8M40 16l8 8M22 41l22-21" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M11 54l2-7 5 5Z" fill="var(--mark)" stroke="var(--mark)" stroke-width="1.65"/>
+    <path d="M25 54h29M8 12h23M8 18h16M8 24h10" stroke="var(--slate)" stroke-width="1.3"/>
+  </symbol>
+  <symbol id="history" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 21L31 7l25 14ZM6 22h50M8 26h46M8 47h46v4H8ZM5 51h52v4H5Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M11 27h5v20h-5V27M10 28h7m-7 17h7" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.35"/>
+    <path d="M22.5 27h5v20h-5V27M21.5 28h7m-7 17h7" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.35"/>
+    <path d="M34 27h5v20h-5V27M33 28h7m-7 17h7" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.35"/>
+    <path d="M45.5 27h5v20h-5V27M44.5 28h7m-7 17h7" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.35"/>
+    <circle cx="31" cy="15" r="2.5" fill="var(--mark)"/>
+  </symbol>
+  <symbol id="leaf" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M17 44Q6 35 15 23T51 7Q48 52 21 47ZM9 56Q23 33 44 17" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M18 42l18-6M26 33l-4-11m10 5 9-2" stroke="var(--mark)" stroke-width="1.75"/>
+  </symbol>
+  <symbol id="repairs" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M25 9h11l12 37H14ZM7 46h48l4 7H3Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M22 17h17l2 7H20ZM18 32h25l2 7H16Z" fill="var(--mark)" stroke="var(--mark)"/>
+  </symbol>
+  <symbol id="compass" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="31" cy="31" rx="23" ry="23" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <ellipse cx="31" cy="31" rx="18" ry="18" stroke="var(--slate)" stroke-width="1.15" fill="none"/>
+    <path d="M31 3v10m0 36v10M3 31h10m36 0h10" stroke="var(--slate)" stroke-width="1.65"/>
+    <path d="M42 16L35 35 20 46 27 27Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M42 16L35 35 27 27Z" fill="var(--mark)" stroke="var(--mark)"/>
+  </symbol>
+  <symbol id="group" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="31" cy="16" rx="8.5" ry="8.5" stroke="var(--diagram)" stroke-width="1.55" fill="var(--bg)"/>
+    <path d="M17 50V40q0-10 14-10t14 10v10ZM23 50v-9m16 0v9" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M18 26a7 7 0 1 1 0-10M13 32q-8 0-8 9v5h8M44 26a7 7 0 1 0 0-10M49 32q8 0 8 9v5h-8" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M31 32l-2 7 2 4 2-4Z" fill="var(--mark)" stroke="var(--mark)"/>
+  </symbol>
+  <symbol id="folder" viewBox="0 0 62 62" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 16h18l5 5h25v28H6Z" fill="url(#tiny)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M12 19V9h34l4 4v10M14 24V14h31v10" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M6 49l5-24h47l-5 24Z" fill="var(--bg)" stroke="var(--diagram)" stroke-width="1.65"/>
+    <path d="M18 32h16m-17 5h10" stroke="var(--mark)" stroke-width="2.35"/>
+  </symbol>
+</svg>

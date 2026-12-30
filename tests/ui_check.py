@@ -90,6 +90,11 @@ def run(srv):
         watch(page)
         page.goto(base)
         page.wait_for_selector(".digit")
+        page.wait_for_function("document.querySelector('.welcome .panorama').getBBox().width > 0")
+        check(page.locator(".brand-logo").evaluate("img => img.complete && img.naturalWidth > 0") and
+              page.locator(".welcome .panorama use").get_attribute("href") == "/scenes.svg#bridge" and
+              page.evaluate("document.documentElement.dataset.theme") == "light",
+              "первый вход открывается в светлой теме с логотипом и рисунком моста")
         page.screenshot(path=str(SHOTS / "01-login.png"))
         page.locator(".digit").first.click()
         page.keyboard.type("111111")
@@ -512,6 +517,12 @@ def run(srv):
               "страница «Избранное и недавние» показывает лекции и книги")
         page.get_by_role("link", name="Профиль").click()
         page.wait_for_selector(".reading-settings")
+        page.get_by_role("button", name="Включить тёмную тему").click()
+        check(page.evaluate("document.documentElement.dataset.theme") == "dark" and
+              page.locator(".reading-settings [data-theme-value=dark]").get_attribute("aria-pressed") == "true" and
+              page.locator(".reading-settings [data-theme-value=light]").get_attribute("aria-pressed") == "false" and
+              page.locator(".theme-key").get_attribute("aria-label") == "Включить светлую тему",
+              "переключатель в шапке и кнопки в профиле показывают одну и ту же тему")
         page.locator(".reading-settings button", has_text="Светлая").click()
         page.locator(".reading-settings button", has_text="Очень крупный").click()
         check(page.evaluate("document.documentElement.dataset.theme") == "light" and
@@ -540,8 +551,8 @@ def run(srv):
                     color: getComputedStyle(title).color,
                     sub: getComputedStyle(sub).color};
         }""")
-        check(hero["color"] == "rgb(23, 32, 51)" and hero["bg"] == "rgb(245, 247, 250)" and
-              hero["image"] == "none" and hero["sub"] == "rgb(82, 96, 120)",
+        check(hero["color"] == "rgb(25, 46, 67)" and hero["bg"] == "rgb(250, 249, 244)" and
+              hero["image"] == "none" and hero["sub"] == "rgb(84, 101, 116)",
               "светлая тема: заголовок и подзаголовок героя читаются на светлом фоне")
         page.locator(".section-card", has_text="Основы алгоритмизации").click()
         page.wait_for_selector(".lecture")
@@ -558,7 +569,7 @@ def run(srv):
             const s = getComputedStyle(document.getElementById('toast'));
             return [s.backgroundColor, s.color];
         }""")
-        check(toast_colors == ["rgb(255, 255, 255)", "rgb(23, 32, 51)"],
+        check(toast_colors == ["rgb(255, 254, 251)", "rgb(25, 46, 67)"],
               "светлая тема: всплывающее уведомление не сливается с фоном")
         ctx.close()
 
@@ -584,7 +595,8 @@ def run(srv):
               "на экране 360 px при крупном тексте вкладки входа не выходят за карточку")
         page.emulate_media(color_scheme="dark")
         page.wait_for_timeout(100)
-        check(page.evaluate("document.documentElement.dataset.theme") == "dark",
+        check(page.evaluate("document.documentElement.dataset.theme") == "dark" and
+              page.locator(".theme-key").get_attribute("aria-label") == "Включить светлую тему",
               "тема «Как в системе» переключается на тёмную вслед за устройством")
         ctx.close()
 
@@ -718,6 +730,8 @@ def run(srv):
         check(not admin_clipped, "подписи вкладок админки помещаются: %s" % admin_clipped)
         page.get_by_role("button", name="Журнал").click()
         page.wait_for_selector(".item")
+        check(page.locator(".admin-hero .plate use").get_attribute("href") == "/subjects.svg#folder",
+              "значок в заголовке админки меняется при переходе к журналу")
         audit_text = page.locator(".content").inner_text()
         check("Создана группа" in audit_text, "в журнале видна запись о создании группы")
         check("Добавлена книга" in audit_text, "в журнале видна запись о добавлении книги")
@@ -946,6 +960,8 @@ def run(srv):
         check(page.locator(".lecture").count() == 1 and
               page.locator(".hero-title").inner_text() == "МДК/01 #тест 100%",
               "прямая ссылка на предмет со знаками работает после перезагрузки")
+        check(page.locator(".subject-heading .plate use").get_attribute("href") == "/subjects.svg#textbook",
+              "для неизвестного предмета используется общий знак учебника")
         page.locator("button[aria-label=Назад]").click()
         page.wait_for_selector(".section-card")
         check(page.locator(".section-card").count() == 12,

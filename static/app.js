@@ -41,8 +41,8 @@ if (!validBookSorts.includes(bookSort)) bookSort = 'title';
 // Настройки чтения хранятся только на этом устройстве: тема и размер текста.
 const THEME_KEY = 'portal-theme';
 const TEXT_SIZE_KEY = 'portal-text-size';
-let readingTheme = storageGet(THEME_KEY) || 'dark';
-if (!['dark', 'light', 'system'].includes(readingTheme)) readingTheme = 'dark';
+let readingTheme = storageGet(THEME_KEY) || 'light';
+if (!['dark', 'light', 'system'].includes(readingTheme)) readingTheme = 'light';
 let readingTextSize = storageGet(TEXT_SIZE_KEY) || 'normal';
 if (!['normal', 'large', 'xlarge'].includes(readingTextSize)) readingTextSize = 'normal';
 function applyReadingSettings() {
@@ -52,7 +52,34 @@ function applyReadingSettings() {
   document.documentElement.dataset.themeChoice = readingTheme;
   document.documentElement.dataset.textSize = readingTextSize;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', effective === 'light' ? '#f5f7fa' : '#0b1021');
+  if (meta) meta.setAttribute('content', effective === 'light' ? '#faf9f4' : '#101e2c');
+  for (const toggle of $app.querySelectorAll('.theme-key')) labelThemeToggle(toggle);
+}
+function chooseTheme(value) {
+  readingTheme = value;
+  storageSet(THEME_KEY, value);
+  applyReadingSettings();
+  // Быстрый переключатель доступен и в самом профиле. Сохраняем фокус и прокрутку.
+  for (const button of $app.querySelectorAll('[data-theme-value]')) {
+    const chosen = button.dataset.themeValue === value;
+    button.classList.toggle('active', chosen);
+    button.setAttribute('aria-pressed', String(chosen));
+  }
+}
+function labelThemeToggle(button) {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  button.title = dark ? 'Включить светлую тему' : 'Включить тёмную тему';
+  button.setAttribute('aria-label', button.title);
+}
+function themeToggle() {
+  const toggle = h('button', { type: 'button', class: 'theme-key',
+    onclick: () => chooseTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light')
+  }, icon('moon'), icon('sun'));
+  labelThemeToggle(toggle);
+  return toggle;
+}
+function brandLogo() {
+  return h('img', { class: 'brand-logo', src: '/icon.svg?v=2', alt: '' });
 }
 applyReadingSettings();
 if (window.matchMedia) {
@@ -192,6 +219,7 @@ const ICONS = {
   cap: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5"/>',
   phone: '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  arrow: '<path d="M4 12h16m-6 -6 6 6-6 6"/>',
   book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
   chart: '<path d="M3 21h18"/><path d="M6 21V11M11 21V5M16 21v-8M21 21V8"/>',
   sort: '<path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/>',
@@ -208,6 +236,65 @@ function icon(name) {
   s.className = 'ico';
   s.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || '') + '</svg>';
   return s;
+}
+
+// Только названия из этого списка попадают в адрес символа. Код дисциплины
+// и регистр букв не влияют на выбор рисунка или на группировку каталога.
+const SUBJECT_SIGNS = [
+  [/баз[аы]? данных|базами данных|субд|sql/, 'database'],
+  [/алгоритм/, 'algorithm'],
+  [/веб|сайт|html/, 'web'],
+  [/информационн.*безопасн|^безопасность$|защит.*информац|основы иб|криптограф/, 'security'],
+  [/сетев|сети|телекоммуникац|администрир/, 'network'],
+  [/операционн.*систем|linux|архитектур.*компьют/, 'system'],
+  [/проектирован.*систем|информационн.*систем|моделирован/, 'design'],
+  [/програм|информатик|python|java/, 'code'],
+  [/механик|детали машин|сопротивление материалов/, 'mechanics'],
+  [/геодези|топограф|землеустр/, 'geodesy'],
+  [/метролог|график|черчени|стандартизац/, 'ruler'],
+  [/электр|радиотех/, 'electricity'],
+  [/мост|искусственн.*сооружен|тоннел/, 'viaduct'],
+  [/материал|конструкци/, 'materials'],
+  [/строительн.*машин|сельскохозяйств|трактор/, 'tractor'],
+  [/перевозк|транспорт|логистик/, 'truck'],
+  [/изыскани|географ|кадастр/, 'compass'],
+  [/ремонт.*дорог|эксплуатаци.*дорог|охрана труда|безопасность жизн/, 'repairs'],
+  [/дорог|дорожн/, 'road'],
+  [/автомобил|двигател/, 'car'],
+  [/экономик|финанс|управлен|менеджмент|бухгалтер/, 'chart'],
+  [/математик|геометри|алгебр|статистик/, 'math'],
+  [/биологи|экологи|природ/, 'leaf'],
+  [/физик|хими|естествознан/, 'atom'],
+  [/истори|право|обществозн|философ/, 'history'],
+  [/язык|литератур|речь/, 'pen'],
+];
+function drawing(file, id, box, className) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', box);
+  svg.setAttribute('class', className);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', '/' + file + '.svg#' + id);
+  svg.append(use);
+  return svg;
+}
+function plate(id) {
+  return drawing('subjects', id, '0 0 62 62', 'plate');
+}
+function subjectPlate(title) {
+  const name = sectionName(title || '').name.toLowerCase().replace(/ё/g, 'е');
+  const sign = SUBJECT_SIGNS.find(([pattern]) => pattern.test(name));
+  return plate(sign ? sign[1] : 'textbook');
+}
+function scene(id) {
+  return h('div', { class: 'engraving ' + id, 'aria-hidden': 'true' },
+    drawing('scenes', id, '0 0 900 194', 'panorama'));
+}
+function pageTitle(text, sign, className = 'h1') {
+  return h('div', { class: 'page-title' },
+    h('h1', { class: className }, text), plate(sign));
 }
 
 // Закладка обозначает закрепление преподавателем, звезда — личное избранное.
@@ -335,7 +422,12 @@ function handleErr(e) {
   toast((e && e.message) || 'Что-то пошло не так', true);
 }
 
-const shortDate = new Intl.DateTimeFormat('ru-RU');
+const shortDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' });
+function catalogDate(ts) {
+  const date = new Date(ts * 1000);
+  return date.getFullYear() === new Date().getFullYear()
+    ? shortDate.format(date).replace(/\.$/, '') : date.toLocaleDateString('ru-RU');
+}
 function fmtDate(ts) {
   return new Date(ts * 1000).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 }
@@ -472,7 +564,7 @@ function showOffline() {
   document.title = cfg.title;
   $app.replaceChildren(h('div', { class: 'login-wrap' },
     h('div', { class: 'card login-card' },
-      h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      brandLogo(),
       h('div', { class: 'brand-kicker' }, 'РАДОСТ'),
       h('h1', { class: 'h1' }, cfg.title),
       h('p', { class: 'sub' }, 'Нет подключения к интернету. Лекции откроются, как только связь появится.'),
@@ -507,8 +599,9 @@ function showLogin(message) {
   formDirty = false;
   const card = h('div', { class: 'card login-card' });
   const welcome = h('div', { class: 'welcome' },
-    h('div', { class: 'wordmark' }, h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }), 'РАДОСТ'),
-    h('h1', null, cfg.title), cfg.org ? h('p', null, cfg.org) : null);
+    h('div', { class: 'wordmark' }, brandLogo(), 'РАДОСТ', themeToggle()),
+    h('h1', null, cfg.title), cfg.org ? h('p', null, cfg.org) : null,
+    scene('bridge'));
   $app.replaceChildren(h('main', { class: 'login-wrap portal-login' },
     h('div', { class: 'entrance' }, welcome, card), installHint(), appPromo(), updateNotice()));
   document.title = cfg.title;
@@ -651,7 +744,7 @@ function showForcedPassword() {
     err, btn);
   $app.replaceChildren(h('div', { class: 'login-wrap' },
     h('div', { class: 'card login-card' },
-      h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      brandLogo(),
       h('div', { class: 'brand-kicker' }, 'РАДОСТ'),
       h('h1', { class: 'h1' }, 'Смена пароля'),
       h('p', { class: 'sub' }, 'Вы вошли с временным паролем. Придумайте свой — без этого портал недоступен.'),
@@ -705,10 +798,10 @@ function header(r) {
       deep ? h('button', { class: 'btn btn-icon', 'aria-label': 'Назад', onclick: () => {
         if (history.state?.portalBack) history.back();
         else location.hash = r.tab === 'library' ? '#/library' : r.tab === 'profile' ? '#/profile' : '#/';
-      } }, icon('back')) : h('img', { class: 'brand-logo', src: '/icon.svg', alt: '' }),
+      } }, icon('back')) : brandLogo(),
       h('div', { class: 'grow' },
         h('div', { class: 'brand-title' }, cfg.title),
-        h('div', { class: 'brand-sub' }, sub))), tabbar(r));
+        h('div', { class: 'brand-sub' }, sub))), tabbar(r), themeToggle());
 }
 
 function tabbar(r) {
@@ -792,7 +885,9 @@ function catalogHeading(kind, catalog, section) {
   }, icon('back'), lecture ? 'Все предметы' : 'Все разделы') : null;
   const stat = h('span', { class: 'hero-stat' });
   const node = h('div', { class: section ? 'subject-heading' : 'hero catalog-title' },
-    back, h('h1', { class: 'hero-title' }, name), h('div', { class: 'hero-sub' }, stat));
+    back, h('div', { class: 'catalog-copy' },
+      h('h1', { class: 'hero-title' }, name), h('div', { class: 'hero-sub' }, stat)),
+    section ? subjectPlate(section) : scene(lecture ? 'bridge' : 'desk'));
   function update(overview) {
     stat.textContent = code ? code + ' · ' + overview : overview;
   }
@@ -829,9 +924,9 @@ function catalogTools(kind, heading, quick, search, sort, state, paint) {
   const order = h('label', { class: 'sort-wrap' }, icon('sort'), sort);
   const row = h('div', { class: 'search-row' },
     h('label', { class: 'search-box' }, icon('search'), search), toggle);
-  const header = h('div', { class: 'catalog-header' }, heading, row);
+  const header = h('div', { class: 'catalog-header' }, heading);
   const summary = h('div', { class: 'filter-summary' }, result, reset, order);
-  const node = h('div', { class: 'catalog-tools' }, panel, quick, summary);
+  const node = h('div', { class: 'catalog-tools' }, row, quick, panel, summary);
 
   function update(found, browsingSections) {
     const filtered = !!(state.q.trim() || state.format);
@@ -876,13 +971,14 @@ function sectionCard(kind, name, detail, badges) {
     // «Назад» из материала поиск внутри раздела, наоборот, сохраняет.
     onclick: () => Object.assign(filters[kind].section,
       { q: '', format: '', view: 'all', name }) },
+    subjectPlate(name),
     h('div', { class: 'grow' },
       h('h2', { class: 'section-title' }, title),
       h('div', { class: 'section-details' },
         code ? h('span', { class: 'section-code' }, code) : null,
         h('div', { class: 'section-meta' }, detail),
         badges && badges.some(Boolean) ? h('div', { class: 'badges section-badges' }, badges) : null)),
-    h('span', { class: 'section-arrow', 'aria-hidden': 'true' }, icon('next')));
+    h('span', { class: 'section-arrow', 'aria-hidden': 'true' }, icon('arrow')));
 }
 
 function lectureCard(l, isNew, onFavoriteChange, showSubject = true) {
@@ -1001,7 +1097,7 @@ async function viewLectures(params) {
         return sectionCard('lecture', subject,
           [items.length + ' ' + plural(items.length, 'лекция', 'лекции', 'лекций') + ' · ',
            h('time', { datetime: new Date(latest * 1000).toISOString(), title: 'Последняя лекция — ' + fmtDate(latest) },
-             shortDate.format(latest * 1000))],
+             catalogDate(latest))],
           [pinned ? pinnedPill('Важно: ' + pinned) : null,
            fresh ? h('span', { class: 'pill new-pill' }, 'Новых: ' + fresh) : null]);
       }));
@@ -1101,7 +1197,7 @@ async function viewLecture([id]) {
   const videos = l.files.filter(f => f.kind === 'video');
   const nodes = [];
   nodes.push(h('div', { class: 'stack lecture-detail' },
-    h('div', { class: 'row wrap' }, h('span', { class: 'tag' }, l.subject),
+    h('div', { class: 'row wrap' }, subjectPlate(l.subject), h('span', { class: 'tag' }, l.subject),
       l.pinned ? pinnedPill('Важно · закреплено сверху') : null),
     h('h1', { class: 'h1' }, l.title),
     h('div', { class: 'meta' }, l.teacher.name + ' · ' + fmtDate(l.created_at)),
@@ -1339,7 +1435,7 @@ async function viewForm(params) {
     toast(editId ? 'Изменения сохранены' : 'Лекция опубликована');
     location.hash = '#/lecture/' + lid;
   } },
-    h('h1', { class: 'h1' }, lec ? 'Изменить лекцию' : 'Новая лекция'),
+    pageTitle(lec ? 'Изменить лекцию' : 'Новая лекция', 'pen'),
     h('div', { class: 'field required' }, h('label', { class: 'label', for: 'lecture-title' }, 'Название'), title),
     h('div', { class: 'field required' }, h('label', { class: 'label', for: 'lecture-subject' }, 'Предмет'), subject, h('datalist', { id: 'subjects' }, subjects.map(s => h('option', { value: s })))),
     h('div', { class: 'field required group-field' },
@@ -1373,7 +1469,7 @@ function coverClass(text) {
 function bookLabel(b) { return b.file ? b.file.ext.toUpperCase() : (b.link ? 'WWW' : '—'); }
 
 function cover(b, big) {
-  return h('div', { class: coverClass(b.category) + (big ? ' big' : '') }, icon('book'), h('span', null, bookLabel(b)));
+  return h('div', { class: coverClass(b.category) + (big ? ' big' : '') }, subjectPlate(b.category), h('span', null, bookLabel(b)));
 }
 
 function bookMeta(b) {
@@ -1708,7 +1804,7 @@ async function viewBookForm(params) {
     toast(editId ? 'Изменения сохранены' : 'Книга добавлена');
     location.hash = '#/book/' + bid;
   } },
-    h('h1', { class: 'h1' }, book ? 'Изменить книгу' : 'Новая книга'),
+    pageTitle(book ? 'Изменить книгу' : 'Новая книга', 'textbook'),
     h('div', { class: 'field required' }, h('label', { class: 'label', for: 'book-title' }, 'Название'), title),
     h('div', { class: 'field' }, h('label', { class: 'label', for: 'book-authors' }, 'Авторы'), authors),
     h('div', { class: 'field required' }, h('label', { class: 'label', for: 'book-category' }, 'Дисциплина или раздел'), category,
@@ -1828,7 +1924,7 @@ async function viewBookImport() {
 
   paint();
   return h('div', { class: 'card form-card' }, h('div', { class: 'stack' },
-    h('h1', { class: 'h1' }, 'Загрузить несколько книг'),
+    pageTitle('Загрузить несколько книг', 'folder'),
     h('div', { class: 'field required' }, h('label', { class: 'label', for: 'import-category' }, 'Дисциплина или раздел (одна для всех)'), category,
       h('datalist', { id: 'import-cats' }, list.categories.map(c => h('option', { value: c })))),
     h('div', { class: 'field' }, h('label', { class: 'label' }, 'Источник и основание размещения (одно для всех)'), source,
@@ -1870,7 +1966,7 @@ async function viewSaved() {
   return [
     h('div', { class: 'hero' },
       h('div', { class: 'hero-kicker' }, 'На этом устройстве'),
-      h('h1', { class: 'hero-title' }, 'Избранное и недавние'),
+      pageTitle('Избранное и недавние', 'textbook', 'hero-title'),
       h('div', { class: 'hero-sub' }, 'Список хранится только на этом телефоне или компьютере и не отправляется на сервер.'),
       h('div', { class: 'hero-stat' }, 'В избранном: ' + favorites.length + ' · недавних: ' + recent.length)),
     section('Избранное', 'star', favorites,
@@ -1893,7 +1989,7 @@ async function viewMyStats() {
   return [
     h('div', { class: 'hero' },
       h('div', { class: 'hero-kicker' }, 'Мои материалы'),
-      h('h1', { class: 'hero-title' }, 'Моя статистика'),
+      pageTitle('Моя статистика', 'chart', 'hero-title'),
       h('div', { class: 'hero-sub' }, 'Только ваши лекции и книги. Скачивания считаются по кнопке «Скачать», а не при обычном открытии файла.')),
     h('div', { class: 'stats-grid' },
       stat('Лекции', s.lectures.total, 'просмотров: ' + s.lectures.views, 'play'),
@@ -1944,7 +2040,7 @@ async function viewTrash() {
   return [
     h('div', { class: 'hero' },
       h('div', { class: 'hero-kicker' }, 'Восстановление'),
-      h('h1', { class: 'hero-title' }, 'Корзина'),
+      pageTitle('Корзина', 'folder', 'hero-title'),
       h('div', { class: 'hero-sub' }, me.role === 'admin'
         ? 'Здесь удалённые лекции и книги всех преподавателей. Восстановить можно в течение ' + retention + ' дней.'
         : 'Здесь только ваши удалённые лекции и книги. Восстановить можно в течение ' + retention + ' дней.'),
@@ -2007,14 +2103,8 @@ async function viewTrash() {
 }
 
 function readingSettingsCard() {
-  const themeButtons = new Map();
   const sizeButtons = new Map();
   function paint() {
-    themeButtons.forEach((btn, value) => {
-      const active = readingTheme === value;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', String(active));
-    });
     sizeButtons.forEach((btn, value) => {
       const active = readingTextSize === value;
       btn.classList.toggle('active', active);
@@ -2024,14 +2114,9 @@ function readingSettingsCard() {
   const themeSeg = h('div', { class: 'seg settings-seg', role: 'group', 'aria-label': 'Тема оформления' },
     [['dark', 'moon', 'Тёмная'], ['light', 'sun', 'Светлая'], ['system', 'phone', 'Как в системе']]
       .map(([value, ic, label]) => {
-        const btn = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => {
-          readingTheme = value;
-          storageSet(THEME_KEY, value);
-          applyReadingSettings();
-          paint();
-        } }, icon(ic), label);
-        themeButtons.set(value, btn);
-        return btn;
+        const active = readingTheme === value;
+        return h('button', { type: 'button', 'data-theme-value': value, 'aria-pressed': String(active),
+          class: active ? 'active' : '', onclick: () => chooseTheme(value) }, icon(ic), label);
       }));
   const sizeSeg = h('div', { class: 'seg settings-seg', role: 'group', 'aria-label': 'Размер текста' },
     [['normal', 'Обычный'], ['large', 'Крупный'], ['xlarge', 'Очень крупный']]
@@ -2069,7 +2154,7 @@ async function viewProfile() {
   }
   const student = me.role === 'student';
   const identity = h('div', { class: 'profile-hero' },
-    h('div', { class: 'avatar', 'aria-hidden': 'true' }, student ? icon('cap') : initials(me.user.full_name)),
+    h('div', { class: 'avatar', 'aria-hidden': 'true' }, student ? plate('compass') : initials(me.user.full_name)),
     h('div', { class: 'grow' },
       h('h1', { class: 'h1' }, student ? 'Студент' : me.user.full_name),
       h('div', { class: 'meta' }, student ? 'Вход по коду группы'
@@ -2148,9 +2233,11 @@ async function viewAdmin() {
   const body = h('div', { class: 'stack' });
   const seg = h('div', { class: 'seg admin-seg' });
   const head = h('div', { class: 'hero admin-hero' },
-    h('h1', { class: 'hero-title' }, 'Управление порталом'));
+    pageTitle('Управление порталом', 'group', 'hero-title'));
 
   function paintSeg() {
+    const sign = { groups: 'group', users: 'pen', audit: 'folder', stats: 'chart' }[tab];
+    head.querySelector('.plate').replaceWith(plate(sign));
     seg.replaceChildren(
       h('button', { class: tab === 'groups' ? 'active' : '', 'aria-pressed': String(tab === 'groups'), onclick: () => { tab = 'groups'; paint(); } }, icon('users'), 'Группы'),
       h('button', { class: tab === 'users' ? 'active' : '', 'aria-pressed': String(tab === 'users'), onclick: () => { tab = 'users'; paint(); } }, icon('school'), 'Преподаватели'),

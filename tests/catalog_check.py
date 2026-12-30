@@ -52,6 +52,10 @@ def check(srv):
         assert p.locator('.section-card').count()==3
         assert not p.locator('.lecture').count()
         assert p.locator('.quick-label').first.inner_text() == 'Предметы'
+        p.wait_for_function("""() => [...document.querySelectorAll('.section-card .plate, .panorama')]
+            .every(svg => svg.getBBox().width > 0 && svg.getAttribute('aria-hidden') === 'true')""")
+        assert p.locator('.section-card',has_text='Базы данных').locator('use').get_attribute('href') == '/subjects.svg#database'
+        assert p.locator('.panorama use').get_attribute('href') == '/scenes.svg#bridge'
         snap('desktop')
         search=p.locator('input[type=search]')
 
@@ -100,6 +104,7 @@ def check(srv):
         p.wait_for_selector('.lecture')
         assert p.locator('.lecture').count()==4
         assert p.locator('.hero-title').inner_text() == 'Базы данных'
+        assert p.locator('.subject-heading .plate use').get_attribute('href') == '/subjects.svg#database'
         assert not p.locator('.lecture .tag').count()
         assert p.locator('.lecture > h3:first-child').count() == 4
         assert p.get_by_label('Сортировка лекций').locator('option').all_text_contents() == ['По дате', 'По названию']
@@ -136,6 +141,8 @@ def check(srv):
         p.reload()
         p.wait_for_selector('.section-card')
         assert p.locator('.quick-label').first.inner_text() == 'Разделы'
+        assert p.locator('.panorama use').get_attribute('href') == '/scenes.svg#desk'
+        assert p.locator('.section-card',has_text='Безопасность').locator('use').get_attribute('href') == '/subjects.svg#security'
         assert p.locator('.section-meta').all_inner_texts() == ['1 книга'] * 3
         snap('books')
         check_search()
@@ -188,6 +195,10 @@ def check(srv):
             p.locator('.wrapchips label').click()
         assert '383 ИБ, 390 ИБ' in p.locator('.form-card [role=status]').inner_text()
         snap('groups')
+        # При смене темы не перерисовываем форму, иначе исчезнут ввод и вложение.
+        p.locator('.theme-key').click()
+        assert p.locator('html').get_attribute('data-theme') == 'dark'
+        assert '383 ИБ, 390 ИБ' in p.locator('.form-card [role=status]').inner_text()
         assert not p.locator('.form-card [aria-invalid=true]').count()
         assert p.get_by_label('Название',exact=True).input_value() == 'Пробное занятие'
         assert p.get_by_label('Предмет',exact=True).input_value() == 'Математика'
@@ -220,6 +231,7 @@ def check(srv):
         above_nav="e => e.getBoundingClientRect().bottom <= document.querySelector('.tabbar').getBoundingClientRect().top"
         assert p.locator('.section-card').nth(5).evaluate(above_nav)
         assert p.locator('.section-card .section-code').inner_text()=='МДК.01.01'
+        assert p.locator('.section-card',has_text='МДК.01.01').locator('use').get_attribute('href') == '/subjects.svg#code'
         search.fill('МДК.01.01')
         assert p.locator('.lecture').count()==1
         search.fill('')
